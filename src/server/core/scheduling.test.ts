@@ -5,6 +5,75 @@ import { type SpiderRegistryEntry } from './control-center';
 import { SpiderLogDispatcher } from './logging';
 import { SqliteNovelRepository } from './novel-repository';
 import { SchedulingService, calculateNextTriggerTime } from './scheduling';
+import { NotificationService } from './notification-service';
+import { SystemPreferencesService } from './system-preferences';
+
+it('sends yesterday’s Beijing report once per date, including days without scans', async (t) => {
+  const repo = new SqliteNovelRepository(':memory:');
+  const prefs = new SystemPreferencesService();
+  const config = { enabled: true, errorEnabled: false, channel: 'astrbot' as const, baseUrl: 'http://localhost',
+    target: { umo: 'qq:GroupMessage:1' }, keyAction: 'replace' as const, apiKey: 'mock-key',
+    dailyReportEnabled: true, dailyReportTime: '08:00' };
+  prefs.updateScheduling({ enabled: false });
+  prefs.updateNotification(config);
+  const texts: string[] = [];
+  const notifications = new NotificationService(repo, prefs, new Map([['astrbot', { send: async (_config, message) => {
+    texts.push(message);
+    return { status: 'accepted', category: 'accepted', message: 'ok', retryable: false };
+  } }]]));
+  const scheduler = new SchedulingService({ repository: repo, preferences: prefs, notifications, spiderRegistry: [],
+    controlCenter: { getActiveTaskNovelKeys: () => [] }, logger: new SpiderLogDispatcher(),
+    translation: { getAutoTranslationReadiness: () => ({ ready: false }), startTranslation: () => { throw new Error('unused'); } },
+    summary: { getAutoSummaryReadiness: () => ({ ready: false }), summarizeNewChapters: async () => { throw new Error('unused'); } },
+  });
+  t.mock.timers.enable({ apis: ['Date', 'setInterval'], now: new Date('2027-01-01T07:59:00+08:00') });
+  try {
+    const seed = (id: string, completed: string, title: string) => {
+      const end = new Date(completed);
+      repo.createScheduledCheckRun(id, new Date(end.getTime() - 60_000).toISOString());
+      repo.appendScheduledCheckResult(id, { sourceId: 'test', novelId: 'n1', title, checkedAt: end.toISOString(),
+        result: 'new_chapters', message: '', chapters: [{ id: 'c1', title: '第一章', downloaded: true }, { id: 'c2', title: '第二章', downloaded: false }] });
+      repo.completeScheduledCheckRun(id, end.toISOString(), 1, 1, 2, 3);
+    };
+    seed('before', '2026-12-30T23:59:59.999+08:00', '更早的书');
+    seed('first', '2026-12-31T00:00:00+08:00', '昨天的书');
+    seed('last', '2026-12-31T23:59:59.999+08:00', '昨天的书');
+    seed('next', '2027-01-01T00:00:00+08:00', '今天的书');
+    scheduler.start();
+    assert.equal(repo.listNotifications().length, 0);
+    t.mock.timers.tick(60_000);
+    await notifications.drain();
+    assert.equal(texts.length, 1);
+    assert.match(texts[0]!, /2026-12-31 自动更新检查日报/);
+    assert.match(texts[0]!, /共 2 轮.*检查成功 2 次.*跳过 4 次，检查出错 6 次/);
+    assert.match(texts[0]!, /发现 4 章，下载成功 2 章，未下载成功 2 章/);
+    assert.deepEqual(texts[0]!.match(/《[^》]+》/g), ['《昨天的书》']);
+    scheduler.stop();
+    scheduler.start();
+    t.mock.timers.tick(60_000);
+    await notifications.drain();
+    assert.equal(texts.length, 1);
+    scheduler.stop();
+    t.mock.timers.setTime(new Date('2027-01-02T09:30:00+08:00').getTime());
+    prefs.updateNotification({ ...config, enabled: false });
+    scheduler.start();
+    t.mock.timers.tick(60_000);
+    prefs.updateNotification({ ...config, dailyReportEnabled: false });
+    t.mock.timers.tick(60_000);
+    assert.equal(repo.listNotifications().length, 1);
+    prefs.updateNotification(config);
+    t.mock.timers.tick(60_000);
+    await notifications.drain();
+    assert.match(texts[1]!, /2027-01-01 自动更新检查日报/);
+    assert.deepEqual(texts[1]!.match(/《[^》]+》/g), ['《今天的书》']);
+    scheduler.stop();
+    t.mock.timers.setTime(new Date('2028-03-01T11:00:00+08:00').getTime());
+    scheduler.start();
+    await notifications.drain();
+    assert.match(texts[2]!, /2028-02-29 自动更新检查日报\n当天没有结束的自动更新检查/);
+    assert.equal(texts.length, 3);
+  } finally { scheduler.stop(); notifications.close(); repo.close(); }
+});
 
 describe('calculateNextTriggerTime', () => {
   it('interval mode: returns now + intervalHours', () => {

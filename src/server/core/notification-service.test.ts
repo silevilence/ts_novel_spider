@@ -17,15 +17,21 @@ test('notification preferences migrate, persist across other saves, mask and pre
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'notification-prefs-'));
   const file = path.join(dir, 'prefs.json');
   try {
-    fs.writeFileSync(file, JSON.stringify({ llmProviders: [], neo4j: { enabled: false } }));
+    fs.writeFileSync(file, JSON.stringify({ llmProviders: [], neo4j: { enabled: false },
+      notification: { ...config, enabled: false } }));
     const prefs = new SystemPreferencesService({ storageFilePath: file });
     assert.equal(prefs.getNotification().enabled, false);
-    prefs.updateNotification(config);
+    assert.equal(prefs.getNotification().dailyReportEnabled, false);
+    assert.equal(prefs.getNotification().dailyReportTime, '08:00');
+    assert.equal(prefs.getNotification().keyConfigured, true);
+    prefs.updateNotification({ ...config, dailyReportEnabled: true, dailyReportTime: '21:35' });
     assert.ok(!JSON.stringify(prefs.getNotification()).includes('secret-test'));
     prefs.updateScheduling({ enabled: false });
     const restored = new SystemPreferencesService({ storageFilePath: file });
     assert.equal(restored.resolveNotification().apiKey, 'secret-test');
     restored.updateNotification({ ...config, keyAction: 'keep', apiKey: 'ignored' });
+    assert.equal(restored.getNotification().dailyReportEnabled, true);
+    assert.equal(restored.getNotification().dailyReportTime, '21:35');
     assert.equal(restored.resolveNotification().apiKey, 'secret-test');
     restored.updateNotification({ ...config, apiKey: 'replacement' });
     assert.equal(restored.resolveNotification().apiKey, 'replacement');

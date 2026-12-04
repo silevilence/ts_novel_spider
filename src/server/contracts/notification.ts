@@ -1,5 +1,8 @@
 import { z } from 'zod';
 
+export const DEFAULT_DAILY_REPORT_TIME = '08:00';
+export const DAILY_REPORT_KIND = '自动更新检查日报';
+
 export interface ScheduledScanFailure {
   description: string;
   notifyOnUpdate: boolean;
@@ -23,6 +26,8 @@ export interface NotificationEvent {
 export const notificationInputSchema = z.object({
   enabled: z.boolean(),
   errorEnabled: z.boolean(),
+  dailyReportEnabled: z.boolean().optional(),
+  dailyReportTime: z.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d$/, '请选择有效的日报发送时间').optional(),
   channel: z.literal('astrbot'),
   baseUrl: z.string().trim().max(2048).refine((value) => {
     if (!value) return true;
@@ -47,6 +52,8 @@ export type NotificationConfigInput = z.infer<typeof notificationInputSchema>;
 export interface NotificationConfig {
   enabled: boolean;
   errorEnabled: boolean;
+  dailyReportEnabled: boolean;
+  dailyReportTime: string;
   channel: 'astrbot';
   baseUrl: string;
   target: { umo: string };

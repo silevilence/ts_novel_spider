@@ -14,10 +14,11 @@ import { createOllama } from 'ai-sdk-ollama';
 import neo4j from 'neo4j-driver';
 
 import { toError } from './spider';
-import { notificationInputSchema, type NotificationConfig, type NotificationConfigInput } from '../contracts/notification';
+import { DEFAULT_DAILY_REPORT_TIME, notificationInputSchema, type NotificationConfig, type NotificationConfigInput } from '../contracts/notification';
 
 export interface StoredNotificationConfig extends Omit<NotificationConfig, 'keyConfigured'> { apiKey: string }
 const NOTIFICATION_DEFAULTS: StoredNotificationConfig = {
+  dailyReportEnabled: false, dailyReportTime: DEFAULT_DAILY_REPORT_TIME,
   enabled: false, errorEnabled: false, channel: 'astrbot', baseUrl: '', target: { umo: '' }, apiKey: '',
 };
 
@@ -548,6 +549,8 @@ export class SystemPreferencesService {
     if (!parsed.success) throw new Error(parsed.error.issues.map((issue) => issue.message).join('；'));
     const { keyAction, apiKey, ...config } = parsed.data;
     const resolved = { ...config, baseUrl: config.baseUrl.replace(/\/+$/, ''),
+      dailyReportEnabled: config.dailyReportEnabled ?? this.#notification.dailyReportEnabled,
+      dailyReportTime: config.dailyReportTime ?? this.#notification.dailyReportTime,
       apiKey: keyAction === 'keep' ? this.#notification.apiKey : keyAction === 'replace' ? apiKey! : '' };
     if (resolved.enabled && !resolved.apiKey) throw new Error('启用通知需要 API Key');
     return resolved;
@@ -1588,7 +1591,9 @@ function loadPersistedPreferences(storageFilePath: string): PersistedSystemPrefe
         keyAction: raw.apiKey ? 'replace' : 'clear' });
       if (parsedNotification.success) {
         const { keyAction: _action, apiKey, ...config } = parsedNotification.data;
-        result.notification = { ...config, apiKey: apiKey ?? '' };
+        result.notification = { ...config, apiKey: apiKey ?? '',
+          dailyReportEnabled: config.dailyReportEnabled ?? false,
+          dailyReportTime: config.dailyReportTime ?? DEFAULT_DAILY_REPORT_TIME };
       }
     }
 

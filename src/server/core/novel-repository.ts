@@ -4012,15 +4012,20 @@ export class SqliteNovelRepository implements BrowserCaptureStore {
   }
 
   listScheduledCheckRuns(limit: number, offset: number): StoredScheduledCheckRunRow[] {
-    const rows = this.#database
-      .prepare(
-        `SELECT id, started_at, completed_at, status,
-                total_checked, new_chapters_found, skipped, errored, results_json
-         FROM scheduled_check_runs
-         ORDER BY started_at DESC
-         LIMIT ? OFFSET ?`,
-      )
-      .all(limit, offset) as Array<{
+    return this.#readScheduledCheckRuns('ORDER BY started_at DESC LIMIT ? OFFSET ?', limit, offset);
+  }
+
+  listCompletedCheckRunsBetween(start: string, end: string): StoredScheduledCheckRunRow[] {
+    return this.#readScheduledCheckRuns(
+      "WHERE status = 'completed' AND completed_at >= ? AND completed_at < ? ORDER BY completed_at",
+      start, end,
+    );
+  }
+
+  #readScheduledCheckRuns(clause: string, ...params: Array<string | number>): StoredScheduledCheckRunRow[] {
+    const rows = this.#database.prepare(`SELECT id, started_at, completed_at, status,
+      total_checked, new_chapters_found, skipped, errored, results_json
+      FROM scheduled_check_runs ${clause}`).all(...params) as Array<{
         id: string; started_at: string; completed_at: string | null;
         status: string; total_checked: number; new_chapters_found: number;
         skipped: number; errored: number; results_json: string | null;
@@ -4119,33 +4124,7 @@ export class SqliteNovelRepository implements BrowserCaptureStore {
   }
 
   getLatestCompletedCheckRun(): StoredScheduledCheckRunRow | undefined {
-    const row = this.#database
-      .prepare(
-        `SELECT id, started_at, completed_at, status, total_checked, new_chapters_found, skipped, errored, results_json
-         FROM scheduled_check_runs
-         WHERE status = 'completed'
-         ORDER BY completed_at DESC
-         LIMIT 1`,
-      )
-      .get() as {
-      id: string; started_at: string; completed_at: string | null;
-      status: string; total_checked: number; new_chapters_found: number;
-      skipped: number; errored: number; results_json: string | null;
-    } | undefined;
-
-    if (!row) return undefined;
-
-    return {
-      id: row.id,
-      startedAt: row.started_at,
-      completedAt: row.completed_at,
-      status: row.status as 'running' | 'completed',
-      totalChecked: row.total_checked,
-      newChaptersFound: row.new_chapters_found,
-      skipped: row.skipped,
-      errored: row.errored,
-      results: row.results_json === null ? null : JSON.parse(row.results_json) as import('../contracts/scheduling-run').SchedulingNovelResult[],
-    };
+    return this.#readScheduledCheckRuns("WHERE status = 'completed' ORDER BY completed_at DESC LIMIT 1")[0];
   }
 
   /** 服务启动恢复：将遗留的 running 记录标记为 completed */
@@ -5205,6 +5184,9 @@ export class SqliteNovelRepository implements BrowserCaptureStore {
         errored            INTEGER NOT NULL DEFAULT 0,
         results_json       TEXT
       );
+
+      CREATE INDEX IF NOT EXISTS idx_scheduled_check_runs_completed_at
+        ON scheduled_check_runs(completed_at) WHERE status = 'completed';
 
       CREATE TABLE IF NOT EXISTS scheduled_summaries (
         summary_id        TEXT NOT NULL PRIMARY KEY,

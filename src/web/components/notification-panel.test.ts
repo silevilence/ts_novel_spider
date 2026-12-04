@@ -8,7 +8,7 @@ test('notification form supports first setup, preserves drafts on failure and re
   const puts: NotificationConfigInput[] = [];
   const queries: Array<(response: Response) => void> = [];
   let tests = 0;
-  let config: NotificationConfig = { enabled: false, errorEnabled: false, channel: 'astrbot', baseUrl: 'http://first:6185', target: { umo: 'qq:GroupMessage:manual' }, keyConfigured: true };
+  let config: NotificationConfig = { enabled: false, errorEnabled: false, dailyReportEnabled: false, dailyReportTime: '08:00', channel: 'astrbot', baseUrl: 'http://first:6185', target: { umo: 'qq:GroupMessage:manual' }, keyConfigured: true };
   let failRecords = false;
   let failSave = false;
   let failTest = false;
@@ -29,7 +29,7 @@ test('notification form supports first setup, preserves drafts on failure and re
         const input = JSON.parse(String(init.body)) as NotificationConfigInput;
         puts.push(input);
         if (failSave) return Response.json({ message: 'save offline' }, { status: 503 });
-        config = { ...config, enabled: input.enabled, errorEnabled: input.errorEnabled, baseUrl: input.baseUrl, target: input.target, keyConfigured: input.keyAction === 'replace' || (input.keyAction === 'keep' && config.keyConfigured) };
+        config = { ...config, dailyReportEnabled: input.dailyReportEnabled ?? false, dailyReportTime: input.dailyReportTime ?? '08:00', enabled: input.enabled, errorEnabled: input.errorEnabled, baseUrl: input.baseUrl, target: input.target, keyConfigured: input.keyAction === 'replace' || (input.keyAction === 'keep' && config.keyConfigured) };
       } else configReads++;
       return Response.json(config);
     },
@@ -44,7 +44,8 @@ test('notification form supports first setup, preserves drafts on failure and re
   const root = createRoot(host as unknown as HTMLElement);
   const button = (label: string) => [...window.document.querySelectorAll<HTMLButtonElement>('button')].find((item) => item.textContent === label)!;
   const input = (label: string) => {
-    const element = [...window.document.querySelectorAll('label')].find((item) => item.textContent === label)!;
+    const element = [...window.document.querySelectorAll('label')].find((item) =>
+      item.textContent === label || [...item.querySelectorAll('span')].some((span) => span.textContent === label))!;
     return window.document.getElementById(element.getAttribute('for')!) as HTMLInputElement;
   };
   async function type(label: string, value: string) {
@@ -58,7 +59,18 @@ test('notification form supports first setup, preserves drafts on failure and re
     await act(async () => root.render(createElement(MantineProvider, null, createElement(NotificationPanel, { onNotice: () => {} }))));
     assert.equal(input('目标 UMO').value, 'qq:GroupMessage:manual');
     assert.equal(window.document.querySelector('input[type=password]'), null);
+    await act(async () => input('自动更新检查日报').click());
+    assert.equal(input('日报发送时间（北京时间）').value, '08:00');
+    await type('日报发送时间（北京时间）', '');
     await act(async () => button('保存通知设置').click());
+    assert.equal(puts.length, 0);
+    assert.match(window.document.body.textContent, /请选择有效的日报发送时间/);
+    await type('日报发送时间（北京时间）', '21:35');
+    await act(async () => button('保存通知设置').click());
+    assert.equal(puts[0]?.dailyReportEnabled, true);
+    assert.equal(puts[0]?.dailyReportTime, '21:35');
+    await act(async () => root.render(createElement(MantineProvider, null, createElement(NotificationPanel, { key: 'reload', onNotice: () => {} }))));
+    assert.equal(input('日报发送时间（北京时间）').value, '21:35');
     assert.equal(puts[0]?.keyAction, 'keep'); assert.equal(tests, 0);
 
     await act(async () => button('刷新已知 UMO').click());
@@ -98,7 +110,7 @@ test('notification form supports first setup, preserves drafts on failure and re
     assert.equal(tests, 1);
 
     // A fresh installation exposes the key directly, without choosing "replace".
-    config = { enabled: false, errorEnabled: false, channel: 'astrbot', baseUrl: '', target: { umo: '' }, keyConfigured: false };
+    config = { enabled: false, errorEnabled: false, dailyReportEnabled: false, dailyReportTime: '08:00', channel: 'astrbot', baseUrl: '', target: { umo: '' }, keyConfigured: false };
     await act(async () => root.render(createElement(MantineProvider, null, createElement(NotificationPanel, { key: 'fresh', onNotice: () => {} }))));
     assert.ok(input('API Key'));
     assert.ok(!window.document.body.textContent.includes('保留已存密钥'));

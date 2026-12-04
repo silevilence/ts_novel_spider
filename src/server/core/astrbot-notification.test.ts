@@ -3,7 +3,7 @@ import test from 'node:test';
 import { AstrBotNotificationChannel } from './astrbot-notification';
 import type { StoredNotificationConfig } from './system-preferences';
 
-const config: StoredNotificationConfig = { enabled: true, errorEnabled: true, channel: 'astrbot', baseUrl: 'http://localhost:6185', apiKey: 'abk_test-secret', target: { umo: 'qq:GroupMessage:123' } };
+const config: StoredNotificationConfig = { enabled: true, errorEnabled: true, dailyReportEnabled: false, dailyReportTime: '08:00', channel: 'astrbot', baseUrl: 'http://localhost:6185', apiKey: 'abk_test-secret', target: { umo: 'qq:GroupMessage:123' } };
 const json = (value: unknown, status = 200) => Response.json(value, { status });
 
 for (const path of ['/api/v1/im/messages', '/api/v1/im/message']) {

@@ -18,6 +18,7 @@ import type { AutoSummaryReadiness, SchedulingSummaryResult } from './scheduling
 import type { NotificationEvent, ScheduledScanFailure } from '../contracts/notification';
 import type { NotificationService } from './notification-service';
 import type { SchedulingNovelResult } from '../contracts/scheduling-run';
+import { submitDailyReportIfDue } from './scheduling-daily-report';
 
 export interface SchedulingTranslationCoordinator {
   getAutoTranslationReadiness(sourceId: string, novelId: string): AutoTranslationReadiness;
@@ -91,11 +92,9 @@ export class SchedulingService {
         payload: {},
         timestamp: new Date().toISOString(),
       });
-      return;
     }
-
-    this.scheduleNextTick(config);
-    this.#timer = setInterval(() => void this.#tick(), TICK_INTERVAL_MS);
+    this.reload();
+    this.#checkDailyReport();
   }
 
   /** 停止调度器 */
@@ -110,14 +109,26 @@ export class SchedulingService {
   reload(): void {
     const config = this.#preferences.getScheduling();
     this.stop();
-    if (config.enabled) {
-      this.scheduleNextTick(config);
+    this.#nextTickAt = null;
+    if (config.enabled) this.scheduleNextTick(config);
+    if (config.enabled || this.#notifications) {
       this.#timer = setInterval(() => void this.#tick(), TICK_INTERVAL_MS);
+      this.#timer.unref?.();
+    }
+  }
+
+  #checkDailyReport(): void {
+    if (!this.#notifications) return;
+    try {
+      submitDailyReportIfDue(new Date(), this.#preferences.getNotification(), this.#repository, this.#notifications);
+    } catch {
+      console.warn('[notification] 自动更新检查日报生成失败，下次调度时重试');
     }
   }
 
   /** 每分钟 tick：检查是否到触发时间 */
   #tick(): void {
+    this.#checkDailyReport();
     if (this.#running) return;
     if (this.#nextTickAt === null) return;
     if (Date.now() < this.#nextTickAt) return;

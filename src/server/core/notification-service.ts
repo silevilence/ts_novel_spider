@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import { DAILY_REPORT_KIND } from '../contracts/notification';
 import type { NotificationEvent, NotificationRecord, NotificationResult } from '../contracts/notification';
 import type { StoredNotificationConfig, SystemPreferencesService } from './system-preferences';
 import type { NotificationChannel } from './notification-channel';
@@ -12,11 +13,13 @@ export interface NotificationStore {
   getNotification(id: string): NotificationRecord | null;
 }
 
-function matchesRules(event: NotificationEvent, errorEnabled: boolean): boolean {
+function matchesRules(event: NotificationEvent, errorEnabled: boolean, dailyReportEnabled: boolean): boolean {
+  if (event.kind === DAILY_REPORT_KIND) return dailyReportEnabled;
   return (event.error && errorEnabled) || Boolean(event.update?.enabled || event.scanFailures?.some((failure) => failure.notifyOnUpdate));
 }
 
 function formatMessage(event: NotificationEvent, errorEnabled: boolean): string {
+  if (event.kind === DAILY_REPORT_KIND) return [event.title, event.summary].join('\n');
   if (event.scanFailures) {
     const failures = event.scanFailures.filter((failure) => errorEnabled || failure.notifyOnUpdate);
     return [`${event.title}（${failures.length} 本）`, ...failures.map((failure) => failure.description),
@@ -47,7 +50,7 @@ export class NotificationService {
     if (this.#closed) return false;
     try {
       const config = override ?? this.preferences.resolveNotification();
-      const allowed = test || config.enabled && matchesRules(event, config.errorEnabled);
+      const allowed = test || config.enabled && matchesRules(event, config.errorEnabled, config.dailyReportEnabled);
       const now = new Date().toISOString();
       const entry: NotificationRecord = {
         id: event.id, event: this.#sanitize(event, config), channel: config.channel,
@@ -104,7 +107,7 @@ export class NotificationService {
       if (!test) {
         const current = this.preferences.resolveNotification();
         errorEnabled = errorEnabled && current.errorEnabled;
-        const allowed = current.enabled && matchesRules(entry.event, errorEnabled);
+        const allowed = current.enabled && matchesRules(entry.event, errorEnabled, current.dailyReportEnabled);
         if (!allowed || current.channel !== config.channel || current.baseUrl !== config.baseUrl || current.apiKey !== config.apiKey || current.target.umo !== config.target.umo) {
           entry.status = 'skipped'; entry.updatedAt = new Date().toISOString();
           entry.result = { status: 'failed', category: 'configuration', retryable: false, message: '发送前通知被关闭或渠道/目标已变化，已跳过待发送通知' };

@@ -6,7 +6,7 @@ import type { SchedulingConfig, SchedulingNovelEntry } from '../services/api';
 
 test('book notification status reflects configuration, unsaved preferences and refreshed global state', async () => {
   const window = new Window({ url: 'http://localhost/scheduling' });
-  let notifications: NotificationConfig = { enabled: false, errorEnabled: false, channel: 'astrbot', baseUrl: '', target: { umo: '' }, keyConfigured: false };
+  let notifications: NotificationConfig = { enabled: false, errorEnabled: false, dailyReportEnabled: false, dailyReportTime: '08:00', channel: 'astrbot', baseUrl: '', target: { umo: '' }, keyConfigured: false };
   const scheduling: SchedulingConfig = { enabled: false, mode: 'interval', intervalHours: 6, cronExpression: '', weeklyDays: [], weeklyTime: '09:00', summaryModel: null, updatedAt: null };
   let novel: SchedulingNovelEntry = { sourceId: 'syosetu', novelId: 'n1', title: '测试书', enabled: true, notifyOnUpdate: false, autoTranslate: false, autoSummarize: false, summarizeModel: null, lastCheckedAt: null, lastCheckResult: null, lastCheckMessage: null, hasSummary: false };
   let failNotifications = false;

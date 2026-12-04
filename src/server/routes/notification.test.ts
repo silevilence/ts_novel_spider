@@ -32,7 +32,7 @@ test('notification routes hide keys, validate, query without im scope, and only 
     scopeFailure = false;
     const targets = await request('/control/notifications/targets', input);
     assert.equal((await targets.json()).targets[0].umo, config.target.umo);
-    for (const invalid of [{ ...input, enabled: 'true' }, { ...input, target: { umo: 'invalid' } }, { ...input, baseUrl: 'http://user:password@localhost' }, { ...input, enabled: true, keyAction: 'clear' }]) {
+    for (const invalid of [{ ...input, dailyReportTime: '24:00' }, { ...input, dailyReportEnabled: 'false' }, { ...input, enabled: 'true' }, { ...input, target: { umo: 'invalid' } }, { ...input, baseUrl: 'http://user:password@localhost' }, { ...input, enabled: true, keyAction: 'clear' }]) {
       assert.equal((await request('/control/preferences/notifications', invalid, 'PUT')).status, 400);
     }
     const records = await (await fetch(`${base}/control/notifications/records`)).text();
