@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react';
-import { Anchor, Badge, Button, Group, Paper, Progress, ScrollArea, Select, Stack, Text, Title } from '@mantine/core';
-import type { LibraryModel, TranslationBuildState } from '../services/library-model';
-import { fetchLlmProvidersPreferences, fetchTranslationPreferences, buildLibraryExportDownloadUrl, type LibraryExportFormat, type TranslationExportMode } from '../services/api';
+import { Anchor, Badge, Button, Group, Paper, Progress, Select, Stack, Text, Title } from '@mantine/core';
+import type { LibraryModel } from '../services/library-model';
+import { fetchLlmProvidersPreferences, fetchTranslationPreferences, buildLibraryExportDownloadUrl } from '../services/api';
 import { TranslationGlossaryModal } from './translation-glossary-modal';
 import { TranslationUnitsModal, type TranslationStatusFilter } from './translation-units-modal';
 
@@ -12,6 +12,7 @@ interface TranslationLaunchPanelProps {
 
 export function TranslationLaunchPanel({ model, onNotify }: TranslationLaunchPanelProps) {
   const [selectedModel, setSelectedModel] = useState('');
+  const [modelStatus, setModelStatus] = useState<'loading' | 'ready' | 'error'>('loading');
   const [availableModels, setAvailableModels] = useState<Array<{ key: string; label: string }>>([]);
   const [glossaryOpened, setGlossaryOpened] = useState(false);
   const [unitFilter, setUnitFilter] = useState<TranslationStatusFilter | null>(null);
@@ -21,6 +22,7 @@ export function TranslationLaunchPanel({ model, onNotify }: TranslationLaunchPan
     let active = true;
     setUnitFilter(null);
     setAvailableModels([]);
+    setModelStatus('loading');
     setSelectedModel('');
     Promise.all([
       fetchLlmProvidersPreferences(),
@@ -29,18 +31,19 @@ export function TranslationLaunchPanel({ model, onNotify }: TranslationLaunchPan
       if (!active) return;
       const models: Array<{ key: string; label: string }> = [];
       for (const provider of p.providers) {
-        if (!provider.enabled) continue;
+        if (!provider.enabled || !provider.isConfigured) continue;
         for (const m of provider.models) {
-          if (!m.enabled || !m.modelId || !m.resolvedCapabilities.includes('chat')) continue;
+          if (!m.enabled || !m.isConfigured || !m.modelId || !m.resolvedCapabilities.includes('chat')) continue;
           models.push({ key: `${provider.id}:${m.modelId}`, label: `${provider.label} / ${m.modelId}` });
         }
       }
       setAvailableModels(models);
+      setModelStatus('ready');
       let saved: string | null = null;
       try { saved = window.localStorage.getItem(selectionStorageKey); } catch { /* 浏览器可能禁用持久存储。 */ }
       const preferred = transPrefs.config.preferredTranslationModelKey;
       setSelectedModel([saved, preferred].find((key) => key && models.some((m) => m.key === key)) ?? models[0]?.key ?? '');
-    }, () => {});
+    }, () => { if (active) setModelStatus('error'); });
     return () => { active = false; };
   }, [selectionStorageKey]);
 
@@ -122,7 +125,10 @@ export function TranslationLaunchPanel({ model, onNotify }: TranslationLaunchPan
               style={{ flex: 1, minWidth: 200 }}
             />
           ) : (
-            <Text size="xs" c="dimmed" style={{ flex: 1 }}>未配置可用翻译模型</Text>
+            <Group gap="xs" style={{ flex: 1 }}>
+              <Text size="xs" c="dimmed">{modelStatus === 'loading' ? '正在读取翻译模型…' : modelStatus === 'error' ? '读取翻译模型失败' : '未配置可用翻译模型'}</Text>
+              {modelStatus !== 'loading' ? <Anchor href="/settings#llm" size="sm">配置翻译模型</Anchor> : null}
+            </Group>
           )}
 
           {isRunning ? (
@@ -138,13 +144,17 @@ export function TranslationLaunchPanel({ model, onNotify }: TranslationLaunchPan
               <Button color="brand" size="compact-sm"
                 onClick={() => void model.startTranslation(selectedModel)}
                 loading={model.translationBusy}
-                disabled={!detail || detail.stats.downloaded === 0}>
+                disabled={!selectedModel || !detail || detail.stats.downloaded === 0}>
                 {isPaused || build?.status === 'failed' ? '继续翻译' : isDone && build?.status === 'completed' ? '继续完善' : '发起翻译'}
               </Button>
               {(isPaused || isDone) ? (
                 <Button variant="subtle" size="compact-sm"
-                  onClick={() => { void model.startTranslation(selectedModel, true); }}
-                  disabled={model.translationBusy || !detail || detail.stats.downloaded === 0}>
+                  onClick={() => {
+                    if (detail && window.confirm(`从头翻译《${detail.metadata.title}》？将重新处理书名、简介、卷标题及全部 ${detail.stats.downloaded} 个已下载章节，成功译文会替换旧译文，并重新调用模型。`)) {
+                      void model.startTranslation(selectedModel, true);
+                    }
+                  }}
+                  disabled={model.translationBusy || !selectedModel || !detail || detail.stats.downloaded === 0}>
                   从头开始
                 </Button>
               ) : null}
@@ -153,11 +163,11 @@ export function TranslationLaunchPanel({ model, onNotify }: TranslationLaunchPan
             <Text size="sm" c="dimmed" style={{ minWidth: 100, textAlign: 'center' }}>翻译中…</Text>
           )}
 
-          {langs ? (
+          {langs && detail ? (
             <Anchor
-              href={buildLibraryExportDownloadUrl(detail?.sourceId ?? '', detail?.metadata.novelId ?? '', 'epub', model.translationViewMode, langs.sourceLang, langs.targetLang)}
+              href={buildLibraryExportDownloadUrl(detail.sourceId, detail.metadata.novelId, 'epub', 'translated', langs.sourceLang, langs.targetLang)}
               target="_blank" rel="noopener noreferrer" size="sm">
-              导出译文
+              导出译文（缺译处保留原文）
             </Anchor>
           ) : null}
         </Group>

@@ -1996,13 +1996,13 @@ export class SqliteNovelRepository implements BrowserCaptureStore {
     return Boolean(row?.deleted_at);
   }
 
-  listTrashedNovels(): StoredNovelLibraryRow[] {
+  listTrashedNovels(): Array<StoredNovelLibraryRow & { purgeStatus: ReturnType<typeof novelPurgeStatus> }> {
     const rows = this.#database.prepare(`
-      SELECT n.source_id, n.novel_id, n.title, n.author, n.description, n.tags_json, n.chapter_count, n.info_page_url, n.updated_at,
+      SELECT n.source_id, n.novel_id, n.title, n.author, n.description, n.tags_json, n.chapter_count, n.info_page_url, n.updated_at, n.deleted_at,
         0 AS downloaded_chapters, 0 AS failed_chapters, 0 AS indexed_chapters, NULL AS latest_downloaded_at
       FROM novels n WHERE n.deleted_at IS NOT NULL ORDER BY n.deleted_at DESC
-    `).all() as Array<NovelRow & { downloaded_chapters: number; failed_chapters: number; indexed_chapters: number; latest_downloaded_at: string | null }>;
-    return rows.map((row) => ({ sourceId: row.source_id, metadata: mapNovelRow(row), updatedAt: row.updated_at,
+    `).all() as Array<NovelRow & { deleted_at: string; downloaded_chapters: number; failed_chapters: number; indexed_chapters: number; latest_downloaded_at: string | null }>;
+    return rows.map((row) => ({ sourceId: row.source_id, metadata: mapNovelRow(row), updatedAt: row.updated_at, purgeStatus: novelPurgeStatus(row.deleted_at),
       downloadedChapters: row.downloaded_chapters, failedChapters: row.failed_chapters, indexedChapters: row.indexed_chapters,
       latestDownloadedAt: row.latest_downloaded_at, aliases: [], readingProgress: null, bookmarkCount: 0 }));
   }
@@ -2027,8 +2027,7 @@ export class SqliteNovelRepository implements BrowserCaptureStore {
       if (!entry) throw new Error('导入记录不存在。');
       if (entry.novelId) return entry.novelId;
       if (entry.status !== 'ready' || !entry.preview?.chapters.length) throw new Error('文件尚未解析成功。');
-      const novelId = this.createManualNovel(metadata.title).metadata.novelId;
-      this.updateManualMetadata(novelId, metadata);
+      const novelId = this.createManualNovel(metadata).metadata.novelId;
       for (const chapter of entry.preview.chapters) this.saveManualChapter(novelId, { chapterId: chapter.id, title: chapter.title, content: chapter.content });
       this.saveEbookImport({ ...entry, status: 'completed', novelId, updatedAt: new Date().toISOString() });
       this.bumpNovelContentUpdatedAt('manual', novelId);
@@ -2040,13 +2039,20 @@ export class SqliteNovelRepository implements BrowserCaptureStore {
     this.#database.prepare('DELETE FROM ebook_imports WHERE id=?').run(id);
   }
 
-  createManualNovel(title: string): StoredNovelSnapshot {
-    const normalizedTitle = title.trim();
-    if (!normalizedTitle) throw new Error('手动小说标题不能为空。');
+  createManualNovel(input: string | Pick<NovelMetadata, 'title' | 'author' | 'description' | 'tags'>): StoredNovelSnapshot {
+    const metadata = typeof input === 'string' ? { title: input, author: '', description: '', tags: [] } : input;
+    const title = metadata.title.trim();
+    if (!title) throw new Error('手动小说标题不能为空。');
+    const author = metadata.author.trim();
+    const description = metadata.description.trim();
+    const tags = [...new Set(metadata.tags.map((tag) => tag.trim()).filter(Boolean))];
     const novelId = crypto.randomUUID();
     const timestamp = new Date().toISOString();
-    this.#database.prepare(`INSERT INTO novels (source_id, novel_id, title, author, description, tags_json, chapter_count, info_page_url, updated_at)
-      VALUES ('manual', ?, ?, '', '', '[]', 0, '', ?)`).run(novelId, normalizedTitle, timestamp);
+    this.#database.transaction(() => {
+      this.#database.prepare(`INSERT INTO novels (source_id, novel_id, title, author, description, tags_json, chapter_count, info_page_url, updated_at)
+        VALUES ('manual', ?, ?, ?, ?, ?, 0, '', ?)`).run(novelId, title, author, description, JSON.stringify(tags), timestamp);
+      this.#recordMetadataVersion('manual', novelId, 0, title, author, description, tags, timestamp);
+    })();
     return this.getSnapshot('manual', novelId)!;
   }
 
@@ -2061,11 +2067,18 @@ export class SqliteNovelRepository implements BrowserCaptureStore {
       && areTagsEquivalent(previous.metadata.tags, tags);
     if (unchanged) return { changed: false, snapshot: previous };
     const timestamp = new Date().toISOString();
-    this.#database.prepare(`UPDATE novels SET title = ?, author = ?, description = ?, tags_json = ?, updated_at = ? WHERE source_id = 'manual' AND novel_id = ?`)
-      .run(title, author, description, JSON.stringify(tags), timestamp, novelId);
-    const version = this.#nextMetadataVersion('manual', novelId);
-    this.#recordMetadataVersion('manual', novelId, version, title, author, description, tags, timestamp);
-    this.bumpNovelContentUpdatedAt('manual', novelId);
+    this.#database.transaction(() => {
+      let version = this.#nextMetadataVersion('manual', novelId);
+      if (version === 0) {
+        const baseline = previous.metadata;
+        this.#recordMetadataVersion('manual', novelId, 0, baseline.title, baseline.author, baseline.description, baseline.tags, previous.updatedAt);
+        version = 1;
+      }
+      this.#database.prepare(`UPDATE novels SET title = ?, author = ?, description = ?, tags_json = ?, updated_at = ? WHERE source_id = 'manual' AND novel_id = ?`)
+        .run(title, author, description, JSON.stringify(tags), timestamp, novelId);
+      this.#recordMetadataVersion('manual', novelId, version, title, author, description, tags, timestamp);
+      this.bumpNovelContentUpdatedAt('manual', novelId);
+    })();
     return { changed: true, snapshot: this.getSnapshot('manual', novelId)! };
   }
 
@@ -2107,7 +2120,7 @@ export class SqliteNovelRepository implements BrowserCaptureStore {
   reorderManualChapters(novelId: string, chapterIds: string[]): void {
     const current = this.getSnapshot('manual', novelId); if (!current) throw new Error('手动小说不存在。');
     const realIds = current.chapters.filter((chapter) => !chapter.id.startsWith('__')).map((chapter) => chapter.id);
-    if (new Set(chapterIds).size !== realIds.length || chapterIds.some((id) => !realIds.includes(id))) throw new Error('章节排序数据不完整。');
+    if (chapterIds.length !== realIds.length || new Set(chapterIds).size !== realIds.length || chapterIds.some((id) => !realIds.includes(id))) throw new Error('章节排序数据不完整。');
     const transaction = this.#database.transaction(() => chapterIds.forEach((id, index) => this.#database.prepare(`UPDATE chapters SET chapter_index=?, updated_at=? WHERE source_id='manual' AND novel_id=? AND chapter_id=?`).run(index + 1, new Date().toISOString(), novelId, id)));
     transaction();
     this.bumpNovelContentUpdatedAt('manual', novelId);
@@ -2207,9 +2220,7 @@ export class SqliteNovelRepository implements BrowserCaptureStore {
 
   getNovelPurgeStatus(sourceId: string, novelId: string): { canPurge: boolean; remainingDays: number; deletedAt: string | null } | null {
     const row = this.#database.prepare(`SELECT deleted_at FROM novels WHERE source_id=? AND novel_id=?`).get(sourceId, novelId) as { deleted_at: string | null } | undefined;
-    if (!row) return null; if (!row.deleted_at) return { canPurge: false, remainingDays: 15, deletedAt: null };
-    const remainingDays = Math.max(0, Math.ceil((15 * 86400000 - Math.max(0, Date.now() - Date.parse(row.deleted_at))) / 86400000));
-    return { canPurge: remainingDays === 0, remainingDays, deletedAt: row.deleted_at };
+    return row ? novelPurgeStatus(row.deleted_at) : null;
   }
 
   /** 在回收站保留期结束后，永久清理小说及其关联数据。 */
@@ -5960,6 +5971,13 @@ function areTagsEquivalent(left: string[], right: string[]): boolean {
 
 interface RefinedTaskRow { execution_mode: 'workflow' | 'agent'; task_id: string; source_id: string | null; novel_id: string | null; task_name: string; novel_title: string; author: string; source_metadata_json: string | null; translated_metadata_json: string | null; source_lang: string; target_lang: string; status: RefinedTranslationTaskStatus; stage: RefinedTranslationStage; model_config_json: string; deleted_at: string | null; created_at: string; updated_at: string; }
 interface RefinedChapterRow { task_id: string; chapter_id: string; chapter_index: number; title: string; volume_title: string | null; source_content: string; translated_title: string | null; status: RefinedTranslationChapterStatus; review_round: number; review_score: number | null; updated_at: string; }
+function novelPurgeStatus(deletedAt: string | null) {
+  const dayMs = 86400000;
+  const elapsed = deletedAt ? Math.max(0, Date.now() - Date.parse(deletedAt)) : 0;
+  const remainingDays = Math.max(0, Math.ceil(15 - elapsed / dayMs));
+  return { canPurge: remainingDays === 0, remainingDays, deletedAt };
+}
+
 interface RefinedSegmentRow { segment_id: string; task_id: string; chapter_id: string; paragraph_index: number; source_text: string; translated_text: string | null; status: RefinedTranslationSegmentStatus; updated_at: string; }
 interface RefinedTermRow { term_id: string; task_id: string; source_term: string; target_term: string | null; entity_type: string | null; priority: number; suggestion: string | null; status: RefinedTranslationTermStatus; updated_at: string; }
 interface RefinedReviewRow { review_id: string; task_id: string; chapter_id: string; review_round: number; severity: string; paragraph_indices_json: string; scores_json: string; suggestion: string; replacement_text: string | null; force_change: number; resolved: number; resolution: RefinedTranslationReviewResolution | null; resolution_note: string | null; created_at: string; }

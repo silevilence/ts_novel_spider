@@ -200,25 +200,11 @@ export function LlmProviderPanel({ onNotice }: LlmProviderPanelProps) {
     openEdit();
   }
 
-  function handleSaveProvider() {
-    const fd = formData;
-    if (editingProviderId) {
-      setDraft((prev) =>
-        prev.map((p) =>
-          p.id === editingProviderId
-            ? { ...p, label: fd.label, type: fd.type, baseUrl: fd.baseUrl, apiKey: fd.apiKey, organization: fd.organization }
-            : p,
-        ),
-      );
-    } else {
-      const newProvider = createEmptyDraft(fd.type);
-      newProvider.label = fd.label;
-      newProvider.baseUrl = fd.baseUrl;
-      newProvider.apiKey = fd.apiKey;
-      newProvider.organization = fd.organization;
-      setDraft((prev) => [...prev, newProvider]);
-    }
-    closeEdit();
+  async function handleSaveProvider() {
+    const providers = editingProviderId
+      ? draft.map((provider) => provider.id === editingProviderId ? { ...provider, ...formData } : provider)
+      : [...draft, { ...createEmptyDraft(formData.type), ...formData }];
+    if (await handleSave(providers)) closeEdit();
   }
 
   function handleDeleteProvider(providerId: string) {
@@ -342,10 +328,10 @@ export function LlmProviderPanel({ onNotice }: LlmProviderPanelProps) {
   }
 
   // ── Save ──
-  async function handleSave() {
+  async function handleSave(providers = draft) {
     setSaving(true);
     try {
-      const inputs: UpdateLlmProviderInput[] = draft.map((p) => ({
+      const inputs: UpdateLlmProviderInput[] = providers.map((p) => ({
         id: p.id.startsWith('new-') ? '' : p.id,
         label: p.label,
         type: p.type,
@@ -368,10 +354,12 @@ export function LlmProviderPanel({ onNotice }: LlmProviderPanelProps) {
       const payload = await updateLlmProvidersPreferences(inputs);
       applyServerPayload(payload);
       onNotice?.({ tone: 'success', title: '已保存', message: `已保存 ${payload.providers.length} 个服务配置。` });
+      return true;
     } catch (err) {
       const msg = err instanceof Error ? err.message : '保存失败';
       setError(msg);
       onNotice?.({ tone: 'error', title: '保存失败', message: msg });
+      return false;
     } finally {
       setSaving(false);
     }
@@ -700,7 +688,7 @@ export function LlmProviderPanel({ onNotice }: LlmProviderPanelProps) {
       {/* ── Add New Provider Modal ── */}
       <Modal
         opened={editModalOpen}
-        onClose={closeEdit}
+        onClose={() => { if (!saving) closeEdit(); }}
         title={<Title order={4}>添加服务</Title>}
         size="sm"
       >
@@ -742,8 +730,8 @@ export function LlmProviderPanel({ onNotice }: LlmProviderPanelProps) {
             placeholder={formData.type === 'ollama' ? '本地部署通常留空' : '输入 API Key'}
           />
           <Group justify="flex-end">
-            <Button variant="subtle" onClick={closeEdit}>取消</Button>
-            <Button onClick={handleSaveProvider} color="brand">添加</Button>
+            <Button variant="subtle" disabled={saving} onClick={closeEdit}>取消</Button>
+            <Button onClick={() => void handleSaveProvider()} loading={saving} color="brand">{editingProviderId ? '保存全部更改' : '添加并保存全部更改'}</Button>
           </Group>
         </Stack>
       </Modal>

@@ -45,7 +45,11 @@ test('EPUB package images and cross-chapter footnotes survive import without net
     const parsed = await service.parse(entry.id);
     assert.equal(parsed.status, 'ready');
     assert.doesNotMatch(service.summaries()[0]!.preview!.excerpt, /ebook[-:]/);
-    const novelId = service.confirm(entry.id, parsed.preview!);
+    const novelId = service.confirm(entry.id, { ...parsed.preview!, author: '导入作者', tags: ['初始标签'] });
+    const history = repository.listMetadataVersions('manual', novelId);
+    assert.deepEqual(history.map(({ version, author, tags }) => ({ version, author, tags })), [
+      { version: 0, author: '导入作者', tags: ['初始标签'] },
+    ]);
     const snapshot = repository.getSnapshot('manual', novelId)!;
     assert.match(snapshot.chapters[0]!.content!, /\]\(#ebook-/);
     assert.match(snapshot.chapters[1]!.content!, /\[返回\]\(#ebook-/);

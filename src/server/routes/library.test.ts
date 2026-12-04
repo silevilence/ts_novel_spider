@@ -1,5 +1,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import Database from 'better-sqlite3';
+import { SqliteNovelRepository } from '../core/novel-repository';
 
 import JSZip from 'jszip';
 import { MockHtmlSpiderAdapter } from '../adapters/spider/mock-html-spider-adapter';
@@ -553,6 +558,29 @@ test('browser-captured novels keep remote media uncached in v1', async () => {
   }
 });
 
+test('translated EPUB downloads carry the selected language pair and retain the native book title', async () => {
+  const { app, cleanup, repository } = createLibraryServer();
+  const server = app.listen(0, '127.0.0.1');
+  try {
+    const sourceId = 'manual';
+    const novelId = repository.createManualNovel('山海记').metadata.novelId;
+    const chapter = repository.saveManualChapter(novelId, { title: '朝', content: '空が明るくなった。' }).chapter;
+    repository.saveChapterTranslation({ sourceId, novelId, chapterId: chapter.id, sourceLang: 'ja', targetLang: 'zh-TW',
+      translatedTitle: '清晨', status: 'completed', sourceContentHash: 'fixture', glossaryVersion: 1, profileVersion: 1 });
+    repository.replaceChapterTranslationParagraphs(sourceId, novelId, chapter.id, [{
+      paragraphIndex: 0, sourceText: chapter.content, translatedText: '天色亮了。', appliedTermIds: [],
+    }]);
+    const baseUrl = await waitForServerListening(server);
+    const download = await fetch(`${baseUrl}/api/library/novels/manual/${novelId}/exports/epub/download?mode=translated&sourceLang=ja&targetLang=zh-TW`);
+    assert.equal(download.status, 200);
+    assert.match(decodeURIComponent(download.headers.get('content-disposition') ?? ''), /山海记\.epub/u);
+    const epub = await JSZip.loadAsync(Buffer.from(await download.arrayBuffer()));
+    const body = await epub.file('OEBPS/chapter-0001.xhtml')?.async('string');
+    assert.match(body ?? '', /天色亮了。/);
+    assert.doesNotMatch(body ?? '', /空が明るくなった。/);
+  } finally { await closeServer(server); cleanup(); }
+});
+
 test('manual novel routes create, save versioned Markdown chapters and refuse scheduling', async () => {
   const { app, cleanup } = createLibraryServer();
   const server = app.listen(0, '127.0.0.1');
@@ -562,8 +590,9 @@ test('manual novel routes create, save versioned Markdown chapters and refuse sc
     assert.equal(created.status, 201);
     const novel = (await created.json() as { novel: { sourceId: string; metadata: { novelId: string } } }).novel;
     assert.equal(novel.sourceId, 'manual');
-    const emptyMetadataHistory = await fetch(`${baseUrl}/api/library/novels/manual/${novel.metadata.novelId}/versions/metadata`);
-    assert.deepEqual((await emptyMetadataHistory.json() as { versions: Array<{ version: number }> }).versions, []);
+    const initialMetadataHistory = await fetch(`${baseUrl}/api/library/novels/manual/${novel.metadata.novelId}/versions/metadata`);
+    const initialVersions = (await initialMetadataHistory.json() as { versions: Array<{ version: number; title: string }> }).versions;
+    assert.deepEqual(initialVersions.map(({ version, title }) => [version, title]), [[0, '我的手动小说']]);
     const blankChapterResponse = await fetch(`${baseUrl}/api/library/novels/manual/${novel.metadata.novelId}/chapters`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ title: '空正文第一章', content: '' }) });
     assert.equal(blankChapterResponse.status, 201);
     const blankChapterId = ((await blankChapterResponse.json()) as { chapter: { chapter: { id: string } } }).chapter.chapter.id;
@@ -576,6 +605,12 @@ test('manual novel routes create, save versioned Markdown chapters and refuse sc
     const chapterResponse = await fetch(`${baseUrl}/api/library/novels/manual/${novel.metadata.novelId}/chapters`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ title: '第一章', content: '# 标题\n\n| A | B |\n| --- | --- |\n| 1 | 2 |' }) });
     assert.equal(chapterResponse.status, 201);
     const chapter = (await chapterResponse.json() as { chapter: { chapter: { id: string } } }).chapter;
+    const chapterIds = [chapter.chapter.id, blankChapterId];
+    const novelUrl = `${baseUrl}/api/library/novels/manual/${novel.metadata.novelId}`;
+    const reorder = await fetch(novelUrl + '/chapters/order', { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ chapterIds }) });
+    assert.equal(reorder.status, 204);
+    const detail = await (await fetch(novelUrl)).json() as { novel: { chapters: Array<{ id: string }> } };
+    assert.deepEqual(detail.novel.chapters.map(({ id }) => id), chapterIds);
     const versions = await fetch(`${baseUrl}/api/library/novels/manual/${novel.metadata.novelId}/chapters/${chapter.chapter.id}/versions`);
     assert.equal((await versions.json() as { versions: Array<{ version: number }> }).versions[0]?.version, 0);
     const scheduling = await fetch(`${baseUrl}/api/library/novels/manual/${novel.metadata.novelId}/scheduling`, { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ enabled: true }) });
@@ -583,7 +618,7 @@ test('manual novel routes create, save versioned Markdown chapters and refuse sc
     const metadata = await fetch(`${baseUrl}/api/library/novels/manual/${novel.metadata.novelId}/metadata`, { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ title: '我的手动小说', author: '', description: '', tags: ['alpha', 'beta'] }) });
     assert.equal((await metadata.json() as { changed: boolean }).changed, true);
     const metadataHistory = await fetch(`${baseUrl}/api/library/novels/manual/${novel.metadata.novelId}/versions/metadata`);
-    assert.equal((await metadataHistory.json() as { versions: Array<{ version: number }> }).versions[0]?.version, 0);
+    assert.deepEqual((await metadataHistory.json() as { versions: Array<{ version: number }> }).versions.map((item) => item.version), [1, 0]);
     const reorderedTags = await fetch(`${baseUrl}/api/library/novels/manual/${novel.metadata.novelId}/metadata`, { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ title: '我的手动小说', author: '', description: '', tags: ['beta', 'alpha'] }) });
     assert.equal((await reorderedTags.json() as { changed: boolean }).changed, false);
     const schedulingList = await fetch(`${baseUrl}/api/library/scheduling/novels`);
@@ -606,7 +641,11 @@ test('library trash blocks mutations, restores distribution state, and purges af
     const baseUrl = await waitForServerListening(server);
     assert.equal((await fetch(`${baseUrl}/api/library/novels/syosetu/n1000lib/trash`, { method: 'POST' })).status, 204);
     assert.equal((await fetch(`${baseUrl}/api/library/novels/syosetu/n1000lib/aliases`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ alias: '不应写入' }) })).status, 409);
-    assert.equal((await fetch(`${baseUrl}/api/library/trash`)).status, 200);
+    const trashResponse = await fetch(`${baseUrl}/api/library/trash`);
+    const trash = await trashResponse.json() as { novels: Array<{ purgeStatus: { canPurge: boolean; remainingDays: number } }> };
+    assert.equal(trashResponse.status, 200);
+    assert.equal(trash.novels[0]?.purgeStatus.canPurge, false);
+    assert.equal(trash.novels[0]?.purgeStatus.remainingDays, 15);
     assert.equal(repository.getScheduledNovel('syosetu', 'n1000lib'), undefined);
     assert.equal(repository.getOpdsNovel('syosetu', 'n1000lib')?.opdsVisible, false);
     repository.updateOpdsVisible('syosetu', 'n1000lib', true);
@@ -621,6 +660,7 @@ test('library trash blocks mutations, restores distribution state, and purges af
     const originalNow = Date.now;
     Date.now = () => Date.parse(deletedAt!) + 16 * 24 * 60 * 60 * 1000;
     try {
+      assert.equal(repository.listTrashedNovels()[0]?.purgeStatus.canPurge, true);
       assert.equal((await fetch(`${baseUrl}/api/library/novels/syosetu/n1000lib/purge`, { method: 'DELETE' })).status, 204);
     } finally {
       Date.now = originalNow;
@@ -676,6 +716,27 @@ test('chapter refetch avoids unchanged writes and versions changed remote conten
   } finally { await closeServer(server); cleanup(); }
 });
 
+test('editing a legacy manual book captures its last available metadata without renumbering existing history', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'manual-version-'));
+  const file = path.join(root, 'library.db');
+  const repo = new SqliteNovelRepository(file);
+  try {
+    const novelId = repo.createManualNovel({ title: '旧书', author: '原作者', description: '原简介', tags: ['旧标签'] }).metadata.novelId;
+    const legacy = new Database(file);
+    try {
+      legacy.prepare("DELETE FROM novel_metadata_versions WHERE source_id = 'manual' AND novel_id = ?").run(novelId);
+    } finally { legacy.close(); }
+    const edit = { title: '首改', author: '新作者', description: '新简介', tags: [] };
+    repo.updateManualMetadata(novelId, edit);
+    repo.updateManualMetadata(novelId, { ...edit, title: '二改' });
+    const history = repo.listMetadataVersions('manual', novelId);
+    assert.deepEqual(history.map((item) => [item.version, item.title]), [[2, '二改'], [1, '首改'], [0, '旧书']]);
+    assert.deepEqual(history[2]?.tags, ['旧标签']);
+    assert.equal(history[2]?.author, '原作者');
+    assert.equal(repo.restoreMetadataVersion('manual', novelId, 0).metadata.description, '原简介');
+  } finally { repo.close(); fs.rmSync(root, { recursive: true }); }
+});
+
 test('manual novel routes manage volumes and restore metadata and chapter snapshots', async () => {
   const { app, cleanup } = createLibraryServer();
   const server = app.listen(0, '127.0.0.1');
@@ -693,7 +754,7 @@ test('manual novel routes manage volumes and restore metadata and chapter snapsh
     await fetch(`${baseUrl}/api/library/novels/manual/${id}/metadata`, { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ title: '首个保存标题', author: '', description: '', tags: [] }) });
     await fetch(`${baseUrl}/api/library/novels/manual/${id}/metadata`, { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ title: '新标题', author: '', description: '', tags: [] }) });
     const metadataRestore = await fetch(`${baseUrl}/api/library/novels/manual/${id}/versions/metadata/0/restore`, { method: 'POST' });
-    assert.equal(((await metadataRestore.json()) as { novel: { metadata: { title: string } } }).novel.metadata.title, '首个保存标题');
+    assert.equal(((await metadataRestore.json()) as { novel: { metadata: { title: string } } }).novel.metadata.title, '初版标题');
     const deletedVolume = await fetch(`${baseUrl}/api/library/novels/manual/${id}/volumes/${encodeURIComponent('第一卷')}`, { method: 'DELETE' });
     assert.equal(((await deletedVolume.json()) as { deletedChapters: number }).deletedChapters, 1);
   } finally { await closeServer(server); cleanup(); }

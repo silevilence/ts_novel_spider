@@ -23,7 +23,7 @@ import {
   importGraphEntitiesToTerms,
   fetchNovelPreview,
   fetchTask,
-  fetchTranslationPreferences,
+  fetchLibraryTranslationProfile,
   startLibraryTranslation,
   cancelLibraryTranslation,
   fetchLibraryTranslationBuild,
@@ -96,7 +96,7 @@ export interface LibraryModel {
   setSearchQuery: (value: string) => void;
   clearSearch: () => void;
   openNovel: (sourceId: string, novelId: string) => void;
-  openChapter: (sourceId: string, novelId: string, chapterId: string) => void;
+  openChapter: (sourceId: string, novelId: string, chapterId: string, editChapter?: boolean) => void;
   refresh: () => Promise<void>;
   addAlias: (alias: string) => Promise<void>;
   renameAlias: (aliasId: string, alias: string) => Promise<void>;
@@ -154,7 +154,7 @@ export interface LibraryModel {
   /** 删除术语条目 */
   removeTranslationTerm: (termId: string) => Promise<void>;
   /** 批量删除术语条目 */
-  removeTranslationTerms: (termIds: string[]) => Promise<void>;
+  removeTranslationTerms: (termIds: string[]) => Promise<string[]>;
   /** 从知识图谱实体导入术语 */
   importTermsFromGraph: () => Promise<{ imported: number; updated: number; skipped: number }>;
 }
@@ -456,8 +456,8 @@ export function useLibraryModel({ location, onNavigate, onNotice }: UseLibraryMo
     onNavigate(buildLibraryNovelPath(sourceId, novelId));
   }
 
-  function openChapter(sourceId: string, novelId: string, chapterId: string) {
-    onNavigate(buildLibraryReaderPath(sourceId, novelId, chapterId));
+  function openChapter(sourceId: string, novelId: string, chapterId: string, editChapter = false) {
+    onNavigate(buildLibraryReaderPath(sourceId, novelId, chapterId) + (editChapter && sourceId === 'manual' ? '/edit' : ''));
   }
 
   async function refresh() {
@@ -964,11 +964,14 @@ export function useLibraryModel({ location, onNavigate, onNotice }: UseLibraryMo
       void loadReaderTypography(location.sourceId, location.novelId);
     }
 
-    // 加载全局翻译默认语言对
-    fetchTranslationPreferences().then(
-      (prefs) => setTranslationLanguages({ sourceLang: prefs.config.sourceLang, targetLang: prefs.config.targetLang }),
-      () => setTranslationLanguages(null),
-    );
+    let current = true;
+    setTranslationLanguages(null);
+    if (location.sourceId && location.novelId) {
+      void fetchLibraryTranslationProfile(location.sourceId, location.novelId).then(({ translation }) => {
+        if (current) setTranslationLanguages({ sourceLang: translation.sourceLang, targetLang: translation.targetLang });
+      }).catch(() => { /* 当前作品没有可读取的翻译配置。 */ });
+    }
+    return () => { current = false; };
 
   }, [location.sourceId, location.novelId]);
 
@@ -977,7 +980,7 @@ export function useLibraryModel({ location, onNavigate, onNotice }: UseLibraryMo
     if (location.view === 'reader' && location.sourceId && location.novelId && location.chapterId) {
       void loadLocation(location);
     }
-  }, [translationViewMode]);
+  }, [translationViewMode, translationLanguages]);
 
   async function handleStartTranslation(modelOverride?: string, fromScratch?: boolean) {
     if (!location.sourceId || !location.novelId) return;
@@ -1100,31 +1103,30 @@ export function useLibraryModel({ location, onNavigate, onNotice }: UseLibraryMo
   }
 
   async function handleRemoveTranslationTerms(termIds: string[]) {
-    if (!location.sourceId || !location.novelId || termIds.length === 0) return;
+    if (!location.sourceId || !location.novelId || termIds.length === 0) return termIds;
     setMutationBusyKey('term-batch-delete');
     let successCount = 0;
-    let failCount = 0;
+    const failed: string[] = [];
     try {
       await Promise.all(
         termIds.map((id) =>
           deleteLibraryTranslationTerm(location.sourceId!, location.novelId!, id)
             .then(() => { successCount++; })
-            .catch(() => { failCount++; }),
+            .catch(() => { failed.push(id); }),
         ),
       );
-      if (successCount > 0) {
-        publishNotice({
-          tone: 'success',
-          title: '术语已删除',
-          message: `成功删除 ${successCount} 条${failCount > 0 ? `，${failCount} 条失败` : ''}。`,
-        });
-      }
+      publishNotice({
+        tone: failed.length ? 'error' : 'success',
+        title: failed.length ? '部分术语未删除' : '术语已删除',
+        message: `已删除 ${successCount} 条。${failed.length ? `仍选中 ${failed.length} 条失败项，可重试。` : ''}`,
+      });
       await handleFetchTranslationTerms();
     } catch {
       publishNotice({ tone: 'error', title: '批量删除失败', message: '操作未能完成。' });
     } finally {
       setMutationBusyKey(null);
     }
+    return failed;
   }
 
   async function handleImportTermsFromGraph(): Promise<{ imported: number; updated: number; skipped: number }> {

@@ -8,6 +8,7 @@ import {
   Select,
   SegmentedControl,
   Skeleton,
+  SimpleGrid,
   Stack,
   Text,
   TextInput,
@@ -16,13 +17,14 @@ import {
 import { useMediaQuery } from '@mantine/hooks';
 import { IconSettings, IconSearch, IconSend } from '@tabler/icons-react';
 
+import { fetchBrowserCaptureStatus, fetchBrowserPairings } from '../services/api';
 import { ChapterDirectory } from './chapter-directory';
 import { MetadataBoard } from './metadata-board';
 import type { ControlCenterModel } from '../services/control-center-model';
 
 interface ControlConsoleProps {
   model: ControlCenterModel;
-  onOpenSettings: () => void;
+  onOpenSettings: (section?: 'browser-capture') => void;
 }
 
 // 移动端布局常量（与 AppShell footer 高度 56px 对齐）
@@ -33,8 +35,26 @@ const KEYBOARD_THRESHOLD_PX = 140;
 
 export function ControlConsole({ model, onOpenSettings }: ControlConsoleProps) {
   const pendingCount = model.preview?.chapters.filter((chapter) => chapter.status !== 'downloaded').length ?? 0;
+  const selectionLabel = model.preview ? `已选 ${model.selectedChapterIds.length} 章` : '范围：全书';
+  const captureLabel = model.preview ? '采集所选章节' : model.forceRefetch ? '重新采集全书' : '采集缺失章节';
+  const captureDisabled = model.isBusy || !!model.targetError || !model.novelId.trim() || (!!model.preview && !model.selectedChapterIds.length);
   const previewActionLabel = model.captureKind === 'browser' ? '浏览器预览' : '解析目录';
   const isMobile = useMediaQuery('(max-width: 768px)');
+  const [bridgeStatus, setBridgeStatus] = useState<'checking' | 'connected' | 'unpaired' | 'offline' | 'unknown'>('checking');
+  useEffect(() => {
+    if (model.captureKind !== 'browser') return;
+    let active = true;
+    setBridgeStatus('checking');
+    const refresh = async () => {
+      try {
+        const [status, bindings] = await Promise.all([fetchBrowserCaptureStatus(), fetchBrowserPairings()]);
+        if (active) setBridgeStatus(status.connected ? 'connected' : bindings.pairings.some((item) => !item.revokedAt) ? 'offline' : 'unpaired');
+      } catch { if (active) setBridgeStatus('unknown'); }
+    };
+    void refresh();
+    const interval = window.setInterval(() => void refresh(), 5000);
+    return () => { active = false; window.clearInterval(interval); };
+  }, [model.captureKind]);
   const [keyboardOpen, setKeyboardOpen] = useState(false);
 
   // 移动端软键盘检测：基于基准高度差值 + 焦点元素兜底
@@ -83,7 +103,7 @@ export function ControlConsole({ model, onOpenSettings }: ControlConsoleProps) {
   return (
     <Stack gap="lg" pb={isMobile ? MOBILE_AFFIX_BOTTOM + 8 : 80}>
       {/* 页面说明 */}
-      <Paper p="lg" radius="lg" style={{ background: 'rgba(31,21,16,0.78)', border: '1px solid rgba(168,133,96,0.18)' }}>
+      <Paper visibleFrom="sm" p="lg" radius="lg" style={{ background: 'rgba(31,21,16,0.78)', border: '1px solid rgba(168,133,96,0.18)' }}>
         <Stack gap="xs">
           <Text size="xs" fw={700} tt="uppercase" style={{ letterSpacing: '0.12em', color: '#ffd166' }}>
             采集工作台
@@ -114,7 +134,7 @@ export function ControlConsole({ model, onOpenSettings }: ControlConsoleProps) {
           }}
         >
           <Stack gap="md">
-            <Group grow>
+            <SimpleGrid cols={{ base: 1, sm: 2 }}>
               <Select
                 label="目标站点"
                 data={model.sources.map((s) => ({ value: s.sourceId, label: s.label }))}
@@ -129,7 +149,7 @@ export function ControlConsole({ model, onOpenSettings }: ControlConsoleProps) {
                 onChange={(e) => model.setNovelId(e.target.value)}
                 placeholder={model.selectedSource?.defaultNovelId ?? '输入作品编号'}
               />
-            </Group>
+            </SimpleGrid>
             <div>
               <Text size="sm" fw={500} mb={6}>采集传输</Text>
               <SegmentedControl
@@ -141,6 +161,13 @@ export function ControlConsole({ model, onOpenSettings }: ControlConsoleProps) {
                   { value: 'browser', label: '浏览器扩展', disabled: !model.selectedSource?.transports.includes('browser') },
                 ]}
               />
+              {model.captureKind === 'browser' && (
+                <Group gap="xs" mt="xs" aria-live="polite">
+                  <Text size="sm">{{ checking: '正在检查扩展连接…', connected: '扩展已连接', unpaired: '尚未配对扩展', offline: '已配对的扩展离线', unknown: '未能读取扩展连接状态' }[bridgeStatus]}</Text>
+                  {bridgeStatus === 'unpaired' || bridgeStatus === 'offline' || bridgeStatus === 'unknown'
+                    ? <Button size="compact-xs" variant="light" onClick={() => onOpenSettings('browser-capture')}>{bridgeStatus === 'unpaired' ? '去配对' : '查看桥接设置'}</Button> : null}
+                </Group>
+              )}
               <Text size="xs" c="dimmed" mt={6}>
                 {model.captureKind === 'browser'
                   ? '扩展会依次打开作品信息页 → 目录页；请按弹窗的“下一步”提示完成授权或验证。Cookie 不会离开浏览器。'
@@ -149,14 +176,14 @@ export function ControlConsole({ model, onOpenSettings }: ControlConsoleProps) {
             </div>
             {model.selectedSource ? <Text size="xs" c="dimmed">{model.selectedSource.description}</Text> : null}
             <Group>
-              <Button variant="subtle" size="compact-sm" leftSection={<IconSettings size={16} />} onClick={onOpenSettings}>
+              <Button variant="subtle" size="compact-sm" leftSection={<IconSettings size={16} />} onClick={() => onOpenSettings()}>
                 更多设置
               </Button>
               <Text size="xs" c="dimmed">
                 {model.forceRefetch ? '模式：重新采集已存在的章节' : '模式：只采集缺失的章节'}
               </Text>
             </Group>
-            {model.previewError ? <Text size="sm" c="red">{model.previewError}</Text> : null}
+            {model.previewError ? <Text role="alert" size="sm" c="red">{model.previewError}</Text> : null}
           </Stack>
         </form>
       </Paper>
@@ -167,9 +194,9 @@ export function ControlConsole({ model, onOpenSettings }: ControlConsoleProps) {
           <Skeleton height={16} mb="sm" width="70%" radius="md" />
           <Skeleton height={120} radius="md" />
         </Paper>
-      ) : (
-        <MetadataBoard preview={model.preview} loading={model.previewBusy} errorMessage={model.previewError} />
-      )}
+      ) : model.preview || !model.previewError ? (
+        <MetadataBoard preview={model.preview} loading={model.previewBusy} errorMessage={null} />
+      ) : null}
 
       <ChapterDirectory
         chapters={model.preview?.chapters ?? []}
@@ -202,7 +229,7 @@ export function ControlConsole({ model, onOpenSettings }: ControlConsoleProps) {
               }}
             >
               <Group justify="space-between" gap="xs" wrap="nowrap">
-                <Text fw={700} size="xs">已选 {model.selectedChapterIds.length} 章</Text>
+                <Text fw={700} size="xs">{selectionLabel}</Text>
                 <Group gap={4} wrap="nowrap">
                   <Button
                     variant="default"
@@ -218,11 +245,11 @@ export function ControlConsole({ model, onOpenSettings }: ControlConsoleProps) {
                     color="brand"
                     size="compact-xs"
                     leftSection={<IconSend size={12} />}
-                    onClick={() => void model.handleCreateTask(model.selectedChapterIds.length > 0 ? model.selectedChapterIds : undefined)}
-                    disabled={model.isBusy || !!model.targetError || model.novelId.trim().length === 0}
+                    onClick={() => void model.handleCreateTask()}
+                    disabled={captureDisabled}
                     loading={model.taskBusy}
                   >
-                    下发采集
+                    {captureLabel}
                   </Button>
                 </Group>
               </Group>
@@ -246,7 +273,7 @@ export function ControlConsole({ model, onOpenSettings }: ControlConsoleProps) {
             >
               <Group justify="space-between" wrap="wrap">
                 <div>
-                  <Text fw={700} size="sm">已选 {model.selectedChapterIds.length} 章</Text>
+                  <Text fw={700} size="sm">{selectionLabel}</Text>
                   <Text size="xs" c="dimmed">目录加载后自动勾选未采集章节</Text>
                 </div>
                 <Group>
@@ -254,7 +281,7 @@ export function ControlConsole({ model, onOpenSettings }: ControlConsoleProps) {
                     variant="subtle"
                     size="compact-sm"
                     leftSection={<IconSettings size={16} />}
-                    onClick={onOpenSettings}
+                    onClick={() => onOpenSettings()}
                   >
                     全局设置
                   </Button>
@@ -272,11 +299,11 @@ export function ControlConsole({ model, onOpenSettings }: ControlConsoleProps) {
                     color="brand"
                     size="compact-sm"
                     leftSection={<IconSend size={16} />}
-                    onClick={() => void model.handleCreateTask(model.selectedChapterIds.length > 0 ? model.selectedChapterIds : undefined)}
-                    disabled={model.isBusy || !!model.targetError || model.novelId.trim().length === 0}
+                    onClick={() => void model.handleCreateTask()}
+                    disabled={captureDisabled}
                     loading={model.taskBusy}
                   >
-                    下发采集任务
+                    {captureLabel}
                   </Button>
                 </Group>
               </Group>

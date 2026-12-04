@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { taskStatusColor } from '../services/task-status';
 import { LibraryProcessingPanel } from './library-processing-panel';
 import { ChapterProcessingActions } from './chapter-processing-actions';
 import {
@@ -237,7 +238,11 @@ export function LibraryDetailView({ model, onOpenControl, onNotify }: LibraryDet
       <Modal opened={descriptionDialog !== null} onClose={() => setDescriptionDialog(null)} title={descriptionDialog?.title ?? ''} size="lg">
         <Text size="sm" style={{ whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>{descriptionDialog?.text}</Text>
       </Modal>
-      <Modal opened={syncPreview !== null} onClose={() => setSyncPreview(null)} title="同步元数据 · 选择要采用的内容" size="lg">{syncPreview ? <Stack>{(['title', 'author', 'description'] as const).map((field) => <Paper key={field} p="sm"><Text fw={600}>{field === 'title' ? '标题' : field === 'author' ? '作者' : '简介'}</Text>{syncPreview.changedFields.includes(field) ? <><Text size="xs" c="dimmed" mt="xs">当前：{syncPreview.current[field] || '（空）'}</Text><Text size="xs" c="dimmed">远端：{syncPreview.remote[field] || '（空）'}</Text><SegmentedControl mt="xs" size="xs" value={syncChoice[field]} onChange={(value) => setSyncChoice({ ...syncChoice, [field]: value as 'old' | 'new' })} data={[{ value: 'old', label: '保留旧版' }, { value: 'new', label: '采用新版' }]} /></> : <Text size="sm" c="dimmed">未发生变化</Text>}</Paper>)}<Paper p="sm"><Text fw={600}>标签</Text>{syncPreview.changedFields.includes('tags') ? <><SegmentedControl mt="xs" size="xs" value={syncChoice.tags} onChange={(value) => setSyncChoice({ ...syncChoice, tags: value as 'old' | 'new' | 'merge' })} data={[{ value: 'old', label: '保留旧' }, { value: 'new', label: '采用新' }, { value: 'merge', label: '合并' }]} />{syncChoice.tags === 'merge' ? <Checkbox.Group mt="xs" value={selectedMergedTags} onChange={setSelectedMergedTags}>{[...new Set([...syncPreview.current.tags, ...syncPreview.remote.tags])].map((tag) => <Checkbox key={tag} value={tag} label={tag} />)}</Checkbox.Group> : null}</> : <Text size="sm" c="dimmed">未发生变化</Text>}</Paper><Group justify="flex-end"><Button variant="subtle" onClick={() => setSyncPreview(null)}>取消</Button><Button onClick={() => { const input: Partial<MetadataSyncPreview['remote']> = {}; for (const field of ['title', 'author', 'description'] as const) if (syncPreview.changedFields.includes(field) && syncChoice[field] === 'new') input[field] = syncPreview.remote[field]; if (syncPreview.changedFields.includes('tags')) input.tags = syncChoice.tags === 'old' ? syncPreview.current.tags : syncChoice.tags === 'merge' ? selectedMergedTags : syncPreview.remote.tags; void applyLibraryMetadataSync(detail.sourceId, detail.metadata.novelId, input).then(() => model.refresh()).then(() => { setSyncPreview(null); onNotify({ tone: 'success', title: '元数据已应用', message: '已写入版本历史；受影响的翻译会在下次继续翻译时重新处理。' }); }).catch((error: unknown) => onNotify({ tone: 'error', title: '应用失败', message: error instanceof Error ? error.message : '请稍后重试。' })); }}>确认应用</Button></Group></Stack> : null}</Modal>
+      <Modal opened={syncPreview !== null} onClose={() => setSyncPreview(null)} title="同步元数据 · 选择要采用的内容" size="lg">{syncPreview ? <Stack>{(['title', 'author', 'description'] as const).map((field) => <Paper key={field} p="sm"><Text fw={600}>{field === 'title' ? '标题' : field === 'author' ? '作者' : '简介'}</Text>{syncPreview.changedFields.includes(field) ? <><Text size="xs" c="dimmed" mt="xs">当前：{syncPreview.current[field] || '（空）'}</Text><Text size="xs" c="dimmed">远端：{syncPreview.remote[field] || '（空）'}</Text><SegmentedControl mt="xs" size="xs" value={syncChoice[field]} onChange={(value) => setSyncChoice({ ...syncChoice, [field]: value as 'old' | 'new' })} data={[{ value: 'old', label: '保留旧版' }, { value: 'new', label: '采用新版' }]} /></> : <Text size="sm" c="dimmed">未发生变化</Text>}</Paper>)}<Paper p="sm"><Text fw={600}>标签</Text>{syncPreview.changedFields.includes('tags') ? <>
+        <Text size="sm">远端新增：{syncPreview.remote.tags.filter((tag) => !syncPreview.current.tags.includes(tag)).join('、') || '无'}</Text>
+        <Text size="sm">两版共有：{syncPreview.current.tags.filter((tag) => syncPreview.remote.tags.includes(tag)).join('、') || '无'}</Text>
+        <Text size="sm">远端已移除：{syncPreview.current.tags.filter((tag) => !syncPreview.remote.tags.includes(tag)).join('、') || '无'}</Text>
+        <SegmentedControl mt="xs" size="xs" value={syncChoice.tags} onChange={(value) => setSyncChoice({ ...syncChoice, tags: value as 'old' | 'new' | 'merge' })} data={[{ value: 'old', label: '保留旧' }, { value: 'new', label: '采用新' }, { value: 'merge', label: '合并' }]} />{syncChoice.tags === 'merge' ? <Checkbox.Group mt="xs" value={selectedMergedTags} onChange={setSelectedMergedTags}>{[...new Set([...syncPreview.current.tags, ...syncPreview.remote.tags])].map((tag) => <Checkbox key={tag} value={tag} label={tag} />)}</Checkbox.Group> : null}</> : <Text size="sm" c="dimmed">未发生变化</Text>}</Paper><Group justify="flex-end"><Button variant="subtle" onClick={() => setSyncPreview(null)}>取消</Button><Button onClick={() => { const input: Partial<MetadataSyncPreview['remote']> = {}; for (const field of ['title', 'author', 'description'] as const) if (syncPreview.changedFields.includes(field) && syncChoice[field] === 'new') input[field] = syncPreview.remote[field]; if (syncPreview.changedFields.includes('tags')) input.tags = syncChoice.tags === 'old' ? syncPreview.current.tags : syncChoice.tags === 'merge' ? selectedMergedTags : syncPreview.remote.tags; void applyLibraryMetadataSync(detail.sourceId, detail.metadata.novelId, input).then(() => model.refresh()).then(() => { setSyncPreview(null); onNotify({ tone: 'success', title: '元数据已应用', message: '已写入版本历史；受影响的翻译会在下次继续翻译时重新处理。' }); }).catch((error: unknown) => onNotify({ tone: 'error', title: '应用失败', message: error instanceof Error ? error.message : '请稍后重试。' })); }}>确认应用</Button></Group></Stack> : null}</Modal>
 
         {/* ====== 定时更新开关 ====== */}
         {!isManual ? <Paper
@@ -329,8 +334,8 @@ export function LibraryDetailView({ model, onOpenControl, onNotify }: LibraryDet
             <Group justify="space-between" mb="xs">
               <Text size="sm" fw={600}>{taskHeading}</Text>
               <Group gap="xs">
-                <Badge variant="light" color={task.status === 'completed' ? 'green' : task.status === 'failed' ? 'red' : 'yellow'}>
-                  {formatLibraryTaskStatus(task.status)}
+                <Badge variant="light" color={taskStatusColor(task)}>
+                  {formatLibraryTaskStatus(task.status, task.progress)}
                 </Badge>
                 <Badge variant="light" color={model.taskStreamState === 'connected' ? 'green' : 'gray'}>
                   {model.taskStreamState === 'connected' ? '实时' : '已结束'}
@@ -659,7 +664,7 @@ export function LibraryDetailView({ model, onOpenControl, onNotify }: LibraryDet
         >
           <Accordion.Item value="ai-assistant">
             <Accordion.Control>
-              <Text size="sm" fw={600}>AI 伴读与知识图谱</Text>
+              <Text size="sm" fw={600}>AI 伴读与知识图谱（实验性）</Text>
             </Accordion.Control>
             <Accordion.Panel>
               <LibraryIntelligencePanel
@@ -686,7 +691,7 @@ export function LibraryDetailView({ model, onOpenControl, onNotify }: LibraryDet
             subtitle="已下载和未下载的章节都在这里；有图章节会直接标出图片数量和本地缓存情况。"
             emptyMessage="当前作品还没有已知章节目录。"
             onPickChapter={(chapterId) => model.openChapter(detail.sourceId, detail.metadata.novelId, chapterId)}
-            management={isManual ? <ManualNovelManager novel={detail} onRefresh={() => model.refresh()} onOpenChapter={(chapterId) => model.openChapter(detail.sourceId, detail.metadata.novelId, chapterId)} onNotify={onNotify} /> : null}
+            management={isManual ? <ManualNovelManager novel={detail} onRefresh={() => model.refresh()} onOpenChapter={(chapterId) => model.openChapter(detail.sourceId, detail.metadata.novelId, chapterId, true)} onNotify={onNotify} /> : null}
             {...(!isManual ? { onRefetchChapter: (chapterId: string) => { void refetchLibraryChapter(detail.sourceId, detail.metadata.novelId, chapterId).then((result) => model.refresh().then(() => onNotify({ tone: result.changed ? 'success' : 'info', title: result.changed ? '章节已更新' : '章节内容无变化', message: result.changed ? '已写入新版本。' : '未写入新版本。' }))).catch((error: unknown) => onNotify({ tone: 'error', title: '更新失败', message: error instanceof Error ? error.message : '现有内容保持不变。' })); } } : {})}
           />
         </div>

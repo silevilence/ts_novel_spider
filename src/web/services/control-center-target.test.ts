@@ -7,8 +7,13 @@ test('pasting changes target without fetching and stale previews cannot restore 
   const window = new Window({ url: 'http://localhost' });
   const pending: Array<(response: Response) => void> = [];
   let previewRequests = 0;
+  const submitted: Array<{ chapterIds?: string[] }> = [];
   const globals = { window, document: window.document, navigator: window.navigator, IS_REACT_ACT_ENVIRONMENT: true,
-    fetch: async (url: string) => {
+    fetch: async (url: string, init?: RequestInit) => {
+      if (url.endsWith('/tasks') && init?.method === 'POST') {
+        submitted.push(JSON.parse(String(init.body)));
+        return new Response(JSON.stringify({ message: '测试结束' }), { status: 422 });
+      }
       if (url.includes('/preview')) { previewRequests++; return new Promise<Response>((resolve) => pending.push(resolve)); }
       return new Response(JSON.stringify(url.includes('/sources') ? { sources: ['syosetu', 'syosetu18', 'kakuyomu'].map((sourceId) => ({ sourceId, label: sourceId, defaultNovelId: sourceId === 'kakuyomu' ? '123' : 'n123ab', transports: ['direct', 'browser'] })) } : url.includes('/tasks') ? { tasks: [] } : {}));
     } };
@@ -23,6 +28,11 @@ test('pasting changes target without fetching and stale previews cannot restore 
   const response = (title: string) => new Response(JSON.stringify({ metadata: { title, chapterCount: 1 }, chapters: [{ id: title, status: 'indexed' }], activeTask: null }));
   try {
     await act(async () => { root.render(createElement(Harness)); });
+    await act(async () => { model.setChapterConcurrency(7); model.setChapterRetryCount(3); model.setForceRefetch(true); });
+    await act(async () => { root.render(createElement(Harness, { key: 'reload' })); });
+    assert.equal(model.chapterConcurrency, 7);
+    assert.equal(model.chapterRetryCount, 3);
+    assert.equal(model.forceRefetch, true);
     await act(async () => { model.setCaptureKind('browser'); model.setNovelId('https://kakuyomu.jp/works/123/episodes/456'); });
     assert.equal(model.selectedSourceId, 'kakuyomu'); assert.equal(model.novelId, '123'); assert.equal(model.captureKind, 'browser');
     assert.equal(previewRequests, 0);
@@ -30,6 +40,11 @@ test('pasting changes target without fetching and stale previews cannot restore 
     await act(async () => { first = model.handlePreviewSubmit(); });
     await act(async () => { pending.shift()!(response('first')); await first; });
     assert.deepEqual(model.selectedChapterIds, ['first']);
+    await act(async () => { await model.handleCreateTask(); });
+    assert.deepEqual(submitted.map((task) => task.chapterIds), [['first']]);
+    await act(async () => { model.toggleChapterSelection('first'); });
+    await act(async () => { await model.handleCreateTask(); });
+    assert.equal(submitted.length, 1);
     let stale!: Promise<void>;
     await act(async () => { stale = model.handlePreviewSubmit(); });
     await act(async () => { model.setNovelId('https://novel18.syosetu.com/N567CD/'); });

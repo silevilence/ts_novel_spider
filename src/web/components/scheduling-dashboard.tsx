@@ -231,7 +231,7 @@ export function SchedulingDashboard({ onNotify }: SchedulingDashboardProps) {
                   }
                 }}
               />
-              <Text size="xs" c="dimmed">下次预计触发：{formatNextTriggerTime(config.intervalHours)}</Text>
+              <Text size="xs" c="dimmed">{config.enabled ? `每 ${config.intervalHours} 小时自动检查一次。` : '定时更新已关闭，不会自动触发。'}</Text>
             </Stack>
           ) : null}
 
@@ -657,10 +657,6 @@ function computeCronPreviews(expression: string): string[] {
   } catch {
     return [];
   }
-}
-
-function formatNextTriggerTime(intervalHours: number): string {
-  return formatDateTime(new Date(Date.now() + intervalHours * 3600 * 1000).toISOString());
 }
 
 function formatDateTime(isoTimestamp: string): string {

@@ -60,6 +60,7 @@ const MemoizedSwitchItem = memo(function MemoizedSwitchItemFn({ label, subtitle,
         </Stack>
         <Switch
           size="sm"
+          aria-label={`上架《${label}》`}
           checked={checked}
           onChange={(event) => {
             const next = event.currentTarget.checked;
@@ -74,6 +75,7 @@ const MemoizedSwitchItem = memo(function MemoizedSwitchItemFn({ label, subtitle,
 
 export function OpdsDashboard({ onNotify }: OpdsDashboardProps) {
   const model = useOpdsDashboardModel();
+  const [savingEnabled, setSavingEnabled] = useState(false);
   const [modalOpen, setModalOpen] = useState(false);
   const [modalSelections, setModalSelections] = useState<Map<string, boolean>>(new Map());
 
@@ -143,21 +145,34 @@ export function OpdsDashboard({ onNotify }: OpdsDashboardProps) {
               <Text size="xs" c="dimmed">开启后，后台将按扫描周期自动生成 EPUB 制品</Text>
             </Stack>
             <Switch
+              aria-label="启用 OPDS 书源"
+              disabled={savingEnabled || !config}
               checked={config?.enabled ?? false}
               onChange={(event) => {
-                void model.updateConfig({ enabled: event.currentTarget.checked })
+                const nextEnabled = event.currentTarget.checked;
+                setSavingEnabled(true);
+                void model.updateConfig({ enabled: nextEnabled })
                   .then(() => {
-                    onNotify({ tone: 'success', title: '已更新', message: event.currentTarget.checked ? 'OPDS 书源已开启' : 'OPDS 书源已关闭' });
+                    onNotify({ tone: 'success', title: '已更新', message: nextEnabled ? 'OPDS 书源已开启' : 'OPDS 书源已关闭' });
                   })
                   .catch(() => {
                     onNotify({ tone: 'error', title: '操作失败', message: '无法更新 OPDS 配置' });
-                  });
+                  })
+                  .finally(() => setSavingEnabled(false));
               }}
             />
           </Group>
 
           {config?.enabled && (
             <>
+              {['v1', 'v2'].map((version) => (
+                <TextInput key={version}
+                  label={version === 'v1' ? 'OPDS 1.2 订阅地址' : 'OPDS 2.0 订阅地址'}
+                  value={new URL('/opds/' + version, window.location.origin).href}
+                  readOnly onFocus={(event) => event.currentTarget.select()}
+                />
+              ))}
+              <Text size="xs" c="dimmed">选中地址后复制到阅读器。跨设备订阅时，请使用阅读器能访问的服务器地址。</Text>
               <Stack gap="xs">
                 <TextInput
                   label="扫描周期（Cron 表达式）"

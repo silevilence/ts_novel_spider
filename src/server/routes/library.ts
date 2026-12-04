@@ -261,6 +261,13 @@ export function createLibraryRouter({ service }: LibraryRouterOptions): Router {
     } catch (error) { response.status(422).json({ message: error instanceof Error ? error.message : '无法创建章节。' }); }
   });
 
+  router.put('/novels/manual/:novelId/chapters/order', (request, response) => {
+    try {
+      const chapterIds = Array.isArray((request.body as { chapterIds?: unknown }).chapterIds) ? (request.body as { chapterIds: unknown[] }).chapterIds.filter((id): id is string => typeof id === 'string') : [];
+      service.reorderManualLibraryChapters(request.params.novelId, chapterIds); response.status(204).end();
+    } catch (error) { response.status(422).json({ message: error instanceof Error ? error.message : '无法调整章节顺序。' }); }
+  });
+
   router.put('/novels/manual/:novelId/chapters/:chapterId', (request, response) => {
     try {
       const body = request.body as Record<string, unknown>;
@@ -277,13 +284,6 @@ export function createLibraryRouter({ service }: LibraryRouterOptions): Router {
   router.delete('/novels/manual/:novelId/chapters/:chapterId', (request, response) => {
     if (!service.deleteManualLibraryChapter(request.params.novelId, request.params.chapterId)) return response.status(404).json({ message: '章节不存在。' });
     response.status(204).end();
-  });
-
-  router.put('/novels/manual/:novelId/chapters/order', (request, response) => {
-    try {
-      const chapterIds = Array.isArray((request.body as { chapterIds?: unknown }).chapterIds) ? (request.body as { chapterIds: unknown[] }).chapterIds.filter((id): id is string => typeof id === 'string') : [];
-      service.reorderManualLibraryChapters(request.params.novelId, chapterIds); response.status(204).end();
-    } catch (error) { response.status(422).json({ message: error instanceof Error ? error.message : '无法调整章节顺序。' }); }
   });
 
   router.get('/novels/manual/:novelId/volumes', (request, response) => response.json({ volumes: service.listManualLibraryVolumes(request.params.novelId) }));

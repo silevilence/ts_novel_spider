@@ -114,7 +114,7 @@ export function TranslationGlossaryModal({ opened, onClose, model, onNotify }: T
       onNotify({ tone: 'success', title: '术语状态已更新', message: `已处理 ${ids.length} 条术语。` });
     });
   }
-  const statusLabels = { pending: '待确认', confirmed: '已确认', excluded: '已排除' };
+  const statusLabels: Record<string, string> = { pending: '待确认', confirmed: '已确认', excluded: '已排除' };
   const terms = model.translationTerms.filter((term) => statusFilter === 'all' || term.status === statusFilter);
   const pageCount = Math.max(1, Math.ceil(terms.length / 50));
   const currentPage = Math.min(page, pageCount);
@@ -191,8 +191,9 @@ export function TranslationGlossaryModal({ opened, onClose, model, onNotify }: T
                 size="compact-sm"
                 onClick={() => {
                   const ids = [...selectedTermIds];
-                  setSelectedTermIds(new Set());
-                  void model.removeTranslationTerms(ids);
+                  const range = statusFilter === 'all' ? '全部状态' : statusLabels[statusFilter];
+                  if (!window.confirm(`永久删除「${range}」中选中的 ${ids.length} 条术语？删除后无法撤销。`)) return;
+                  void model.removeTranslationTerms(ids).then((failed) => setSelectedTermIds(new Set(failed)));
                 }}
                 loading={model.mutationBusyKey === 'term-batch-delete'}
               >

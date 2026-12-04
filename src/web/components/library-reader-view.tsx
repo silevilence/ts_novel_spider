@@ -76,16 +76,21 @@ export function LibraryReaderView(props: LibraryReaderViewProps) {
     discardPendingAssets();
     setEditingContent(false);
     setContentDraft(readerChapter?.content ?? '');
+    leaveEditRoute();
   };
+
+  function leaveEditRoute() {
+    if (model.location.editChapter && detail && readerChapter) model.openChapter(detail.sourceId, detail.metadata.novelId, readerChapter.id);
+  }
 
   useEffect(() => { pendingAssetsRef.current = pendingAssets; }, [pendingAssets]);
   useEffect(() => () => { pendingAssetsRef.current.forEach((asset) => URL.revokeObjectURL(asset.objectUrl)); }, []);
   useEffect(() => {
     if (!readerChapter) return;
     discardPendingAssets();
-    setEditingContent(false);
+    setEditingContent(model.location.editChapter === true && readerChapter.id === model.location.chapterId);
     setContentDraft(readerChapter.content);
-  }, [readerChapter?.id, readerChapter?.content]);
+  }, [readerChapter?.id, readerChapter?.content, model.location.editChapter, model.location.chapterId]);
   useEffect(() => {
     if (chapterHistoryOpen && detail && readerChapter) {
       void fetchLibraryChapterVersions(detail.sourceId, detail.metadata.novelId, readerChapter.id).then(setChapterVersions).catch(() => setChapterVersions([]));
@@ -171,12 +176,21 @@ export function LibraryReaderView(props: LibraryReaderViewProps) {
         ))}
       </Paper>
 
+      <ReaderFabBar items={[
+        { key: 'typography', label: '排版', ariaLabel: '调整排版', onClick: () => {
+          if (model.readerTypography) { setReaderTypographyDraft({ fontSize: model.readerTypography.fontSize, fontSizePreset: model.readerTypography.fontSizePreset, lineHeight: model.readerTypography.lineHeight, paragraphSpacing: model.readerTypography.paragraphSpacing, fontFamilyPreset: model.readerTypography.fontFamilyPreset, fontFamilyCustom: model.readerTypography.fontFamilyCustom }); setReaderTypographyDirty(false); }
+          setIsReaderTypographyOpen(true);
+        }},
+        { key: 'directory', label: '目录', ariaLabel: '章节目录', onClick: () => setIsReaderDirectoryOpen(true) },
+        { key: 'translation', label: '翻译', ariaLabel: '翻译设置', onClick: () => setIsTranslationPanelOpen(true), accent: model.translationViewMode !== 'original' },
+      ]} />
+
       <Paper p="lg" radius="lg" maw={760} mx="auto" w="100%" style={{ background: 'rgba(38,26,20,0.7)', border: '1px solid rgba(168,133,96,0.12)' }}>
         {detail.ebook ? <Text size="xs" c="dimmed" mb="xs">已转换为项目排版，原书完整样式请下载原始文件。</Text> : null}
         {positionNotice ? <Alert mb="sm" color="yellow">{positionNotice}</Alert> : null}
         <Group mb="md"><Badge variant="light" color="gray">{chapter.mediaAssets.length} 张图片</Badge>
           <Text size="xs" c="dimmed">{chapter.mediaAssets.length === 0 ? '无图片。' : `已缓存 ${readerChapter.media.cached} 张。`}</Text></Group>
-        <div ref={readerBody} className="reader-copy" style={{ fontSize: `${model.readerTypography?.fontSize ?? 1.03}rem`, lineHeight: model.readerTypography?.lineHeight ?? 1.9, fontFamily: resolveReaderFontFamily(model.readerTypography), '--reader-para-gap': `${model.readerTypography?.paragraphSpacing ?? 1}rem` } as CSSProperties}>
+        <div ref={readerBody} className="reader-copy" data-source-format={detail.ebook?.format} style={{ fontSize: `${model.readerTypography?.fontSize ?? 1.03}rem`, lineHeight: model.readerTypography?.lineHeight ?? 1.9, fontFamily: resolveReaderFontFamily(model.readerTypography), '--reader-para-gap': `${model.readerTypography?.paragraphSpacing ?? 1}rem` } as CSSProperties}>
           <ReactMarkdown remarkPlugins={[remarkGfm, remarkEbookAnchors]} rehypePlugins={[rehypeSanitize]} components={{
             img: ({ src, alt }) => <img src={src} alt={alt ?? ''} style={{ maxWidth: '100%', borderRadius: 14 }} />,
             a: ({ href, children }) => <a href={href} onClick={(event) => {
@@ -198,20 +212,11 @@ export function LibraryReaderView(props: LibraryReaderViewProps) {
       <Modal opened={editingContent} onClose={closeContentEditor} title="编辑 Markdown 正文" size="xl" lockScroll={false}>
         <Stack><MDEditor className="manual-markdown-editor" data-color-mode="dark" value={contentDraft} onChange={(value) => setContentDraft(value ?? '')} height={520} preview="live" />
           <Group><Button component="label" variant="light" size="compact-sm">插入图片<input hidden type="file" accept="image/png,image/jpeg,image/gif,image/webp,image/svg+xml" multiple onChange={(event) => { void Promise.all([...event.currentTarget.files ?? []].map(readManualImage)).then((assets) => { const valid = assets.filter((asset): asset is NonNullable<typeof asset> => asset !== null); setPendingAssets((current) => [...current, ...valid]); setContentDraft((current) => `${current}${current.endsWith('\n') || !current ? '' : '\n\n'}${valid.map((asset) => `![图片](${asset.objectUrl})`).join('\n\n')}`); }); event.currentTarget.value = ''; }} /></Button><Text size="xs" c="dimmed">保存时会上传图片并替换为 manual:// 引用。</Text></Group>
-          <Group justify="flex-end"><Button variant="subtle" onClick={closeContentEditor}>取消</Button><Button onClick={() => { const content = pendingAssets.reduce((value, asset) => value.replaceAll(asset.objectUrl, `manual://${asset.id}`), contentDraft); void saveManualLibraryChapter(detail.metadata.novelId, { chapterId: readerChapter.id, title: readerChapter.title, ...(readerChapter.volumeTitle ? { volumeTitle: readerChapter.volumeTitle } : {}), content, assets: pendingAssets.map(({ id, mimeType, base64 }) => ({ id, mimeType, base64 })) }).then((result) => { if (!result.changed) { onNotify({ tone: 'info', title: '内容无变化，未保存', message: '当前草稿与已保存版本相同。' }); return; } discardPendingAssets(); setEditingContent(false); onNotify({ tone: 'success', title: '正文已保存', message: '已创建新的章节版本。' }); return model.refresh(); }).catch((error: unknown) => onNotify({ tone: 'error', title: '保存失败', message: error instanceof Error ? error.message : '草稿仍保留，可再次保存。' })); }}>保存</Button></Group>
+          <Group justify="flex-end"><Button variant="subtle" onClick={closeContentEditor}>取消</Button><Button onClick={() => { const content = pendingAssets.reduce((value, asset) => value.replaceAll(asset.objectUrl, `manual://${asset.id}`), contentDraft); void saveManualLibraryChapter(detail.metadata.novelId, { chapterId: readerChapter.id, title: readerChapter.title, ...(readerChapter.volumeTitle ? { volumeTitle: readerChapter.volumeTitle } : {}), content, assets: pendingAssets.map(({ id, mimeType, base64 }) => ({ id, mimeType, base64 })) }).then((result) => { if (!result.changed) { onNotify({ tone: 'info', title: '内容无变化，未保存', message: '当前草稿与已保存版本相同。' }); return; } discardPendingAssets(); setEditingContent(false); leaveEditRoute(); onNotify({ tone: 'success', title: '正文已保存', message: '已创建新的章节版本。' }); return model.refresh(); }).catch((error: unknown) => onNotify({ tone: 'error', title: '保存失败', message: error instanceof Error ? error.message : '草稿仍保留，可再次保存。' })); }}>保存</Button></Group>
         </Stack>
       </Modal>
 
-      <Modal opened={chapterHistoryOpen} onClose={() => setChapterHistoryOpen(false)} title="章节版本历史"><Stack>{chapterVersions.length ? chapterVersions.map((version) => <Paper key={version.version} p="sm"><Group justify="space-between"><div><Text fw={600}>{version.version === 0 ? '初始版本 v0' : `版本 v${version.version}`}</Text><Text size="xs" c="dimmed">{new Date(version.createdAt).toLocaleString('zh-CN')}</Text></div><Button size="compact-xs" variant="light" onClick={() => { if (!window.confirm(`还原到 v${version.version}？`)) return; void restoreLibraryChapterVersion(detail.sourceId, detail.metadata.novelId, readerChapter.id, version.version).then(() => model.refresh()).then(() => { setChapterHistoryOpen(false); onNotify({ tone: 'success', title: '章节已还原', message: '已创建新的版本。' }); }).catch((error: unknown) => onNotify({ tone: 'error', title: '还原失败', message: error instanceof Error ? error.message : '请稍后重试。' })); }}>还原</Button></Group></Paper>) : <Text c="dimmed">暂无历史版本。</Text>}</Stack></Modal>
-
-      <ReaderFabBar items={[
-        { key: 'typography', label: '排版', ariaLabel: '调整排版', onClick: () => {
-          if (model.readerTypography) { setReaderTypographyDraft({ fontSize: model.readerTypography.fontSize, fontSizePreset: model.readerTypography.fontSizePreset, lineHeight: model.readerTypography.lineHeight, paragraphSpacing: model.readerTypography.paragraphSpacing, fontFamilyPreset: model.readerTypography.fontFamilyPreset, fontFamilyCustom: model.readerTypography.fontFamilyCustom }); setReaderTypographyDirty(false); }
-          setIsReaderTypographyOpen(true);
-        }},
-        { key: 'directory', label: '目录', ariaLabel: '章节目录', onClick: () => setIsReaderDirectoryOpen(true) },
-        { key: 'translation', label: '翻译', ariaLabel: '翻译设置', onClick: () => setIsTranslationPanelOpen(true), accent: model.translationViewMode !== 'original' },
-      ]} />
+      <Modal opened={chapterHistoryOpen} onClose={() => setChapterHistoryOpen(false)} title="章节版本历史"><Stack>{chapterVersions.length ? chapterVersions.map((version) => <Paper key={version.version} p="sm"><Group justify="space-between"><div><Text fw={600}>{version.version === 0 ? '初始版本 v0' : `版本 v${version.version}`}</Text><Text size="xs" c="dimmed">{new Date(version.createdAt).toLocaleString('zh-CN')}</Text></div><Button size="compact-xs" variant="light" onClick={() => { if (!window.confirm(`还原到 v${version.version}？`)) return; void restoreLibraryChapterVersion(detail.sourceId, detail.metadata.novelId, readerChapter.id, version.version).then(() => model.refresh()).then(() => { setChapterHistoryOpen(false); onNotify({ tone: 'success', title: '章节已还原', message: '已创建新的版本。' }); }).catch((error: unknown) => onNotify({ tone: 'error', title: '还原失败', message: error instanceof Error ? error.message : '请稍后重试。' })); }}>还原</Button></Group><details><summary>预览此版正文</summary><Text fw={600}>{version.title}</Text><Text size="sm" style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{version.content || '（空正文）'}</Text></details></Paper>) : <Text c="dimmed">暂无历史版本。</Text>}</Stack></Modal>
 
       {isReaderTypographyOpen && model.readerTypography && readerTypographyDraft ? (
         <Modal opened={isReaderTypographyOpen} onClose={() => setIsReaderTypographyOpen(false)} title="阅读器排版" size="sm">

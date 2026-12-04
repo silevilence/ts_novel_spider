@@ -43,8 +43,14 @@ export function BrowserCapturePanel({ onNotice }: { onNotice: (notice: NoticeInp
     try {
       const result = await createBrowserPairingToken();
       setToken(result);
-      await navigator.clipboard?.writeText(result.token);
-      onNotice({ tone: 'success', title: '配对令牌已生成', message: '令牌已复制；请在过期前粘贴到扩展设置页。' });
+      let copied = false;
+      try {
+        if (navigator.clipboard) {
+          await navigator.clipboard.writeText(result.token);
+          copied = true;
+        }
+      } catch { /* 令牌已生成，仍可手动复制。 */ }
+      onNotice({ tone: 'success', title: '配对令牌已生成', message: copied ? '令牌已复制，请在过期前粘贴到扩展设置页。' : '请手动复制下方令牌，在过期前粘贴到扩展设置页。' });
     } catch (error) {
       onNotice({ tone: 'error', title: '配对令牌生成失败', message: error instanceof Error ? error.message : String(error) });
     } finally {

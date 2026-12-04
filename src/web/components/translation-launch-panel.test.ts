@@ -17,6 +17,8 @@ for (const [status, translatedChapters, failedChapters, totalUnits, expectedPend
       detail: { novel: { sourceId: 'manual', metadata: { novelId: 'test' }, stats: { downloaded: 35 } }, knowledgeGraph: { entities: [] } },
       translationBuild: { status, stage: status, translatedChapters, failedChapters, totalUnits, progressPercent: 100, startedAt: null },
       translationTerms: [],
+      translationViewMode: 'original',
+      translationLanguages: { sourceLang: 'ja', targetLang: 'zh' },
       pendingTermCount: 0,
     } as unknown as LibraryModel;
     const markup = renderToStaticMarkup(createElement(MantineProvider, {}, createElement(TranslationLaunchPanel, { model, onNotify: () => {} })));
@@ -24,6 +26,7 @@ for (const [status, translatedChapters, failedChapters, totalUnits, expectedPend
     assert.ok(text.includes(`翻译单元 ${translatedChapters + failedChapters}/${totalUnits}`));
     assert.ok(text.includes(`待译 ${expectedPending}`));
     assert.doesNotMatch(text, /待译 -|章节 36\/35/);
+    assert.match(markup, /href="[^"]*mode=translated/);
     assert.match(markup, /<button[^>]+aria-label="查看已译章节"/);
     assert.match(markup, /<button[^>]+aria-label="查看待译章节"/);
     if (failedChapters > 0) assert.match(markup, /<button[^>]+aria-label="查看失败章节"/);

@@ -44,7 +44,7 @@ export function createServerApp(options: ServerAppOptions = {}): Express {
   app.use(express.static(webDistPath));
 
   app.use((request, response, next) => {
-    if (request.path.startsWith('/api') || request.path.startsWith('/opds')) {
+    if (request.path.startsWith('/api') || request.path === '/opds' || request.path.startsWith('/opds/')) {
       next();
       return;
     }

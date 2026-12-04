@@ -26,6 +26,7 @@ export default defineConfig({
       usePolling,
     },
     proxy: {
+      '/opds/': { target: apiProxyTarget, changeOrigin: false },
       '/api': {
         target: apiProxyTarget,
         changeOrigin: true,

@@ -45,7 +45,13 @@ pauseButton?.addEventListener('click', () => void send({ type: 'task_control', a
 continueButton?.addEventListener('click', () => void send(currentState?.taskId
   ? { type: 'task_control', action: 'continue' }
   : { type: 'capture_pending' }));
-abortButton?.addEventListener('click', () => void send({ type: 'task_control', action: 'abort' }));
+abortButton?.addEventListener('click', () => {
+  const taskId = currentState?.taskId;
+  if (!taskId || !window.confirm('结束本次采集？已保存的章节会保留。想稍后继续，请取消并选择「暂停」。结束后可在工作台重新选择剩余章节。')) return;
+  void send({ type: 'task_control', taskId, action: 'abort' }).catch((error: unknown) => {
+    if (nextStep) nextStep.textContent = error instanceof Error ? error.message : '中止任务失败，请重试。';
+  });
+});
 exportButton?.addEventListener('click', () => void runAction(async () => {
   const response = await send({ type: 'developer_export_html' }) as { fileName?: string };
   if (developerOutput) developerOutput.value = response.fileName ? `已导出：${response.fileName}` : 'HTML 已导出。';
@@ -53,8 +59,7 @@ exportButton?.addEventListener('click', () => void runAction(async () => {
 cookiesButton?.addEventListener('click', () => void runAction(async () => {
   const response = await send({ type: 'developer_read_cookies' }) as { cookies?: string };
   const cookies = response.cookies ?? '';
-  if (cookies) await navigator.clipboard.writeText(cookies);
-  if (developerOutput) developerOutput.value = cookies ? `${cookies}\n\n（已复制到剪贴板）` : '当前页面没有 Cookie。';
+  if (developerOutput) developerOutput.value = cookies || '当前页面没有 Cookie。';
 }));
 
 chrome.runtime.onMessage.addListener((message: unknown) => {

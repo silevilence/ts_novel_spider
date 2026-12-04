@@ -159,6 +159,7 @@ async function handleRuntimeMessage(message: unknown): Promise<unknown> {
   if (input.type === 'reconnect') { await connect(true); return { ok: true }; }
   if (input.type === 'task_control') {
     if (!state.taskId) throw new Error('当前没有浏览器采集任务。');
+    if (input.taskId && input.taskId !== state.taskId) throw new Error('采集任务已切换，请重新确认。');
     send({ type: 'task_control', taskId: state.taskId, action: input.action });
     return { ok: true };
   }

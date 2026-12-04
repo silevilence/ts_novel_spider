@@ -817,11 +817,19 @@ function decodeHtmlEntities(value: string): string {
 }
 
 function buildBaseName(snapshot: StoredNovelSnapshot): string {
-  const normalizedTitle = snapshot.metadata.title
-    .normalize('NFKD')
-    .replace(/[^\w\s-]+/g, '')
+  const title = snapshot.metadata.title.normalize('NFC')
+    .replace(/[<>:"/\\|?*\u0000-\u001f\u007f]/gu, '-')
     .trim()
-    .replace(/[\s_-]+/g, '-');
+    .replace(/[\s_-]+/gu, '-')
+    .replace(/[. -]+$/u, '');
+  // 留出来源、作品编号与扩展名的空间，按 UTF-8 字节数限制日文和中文书名。
+  let normalizedTitle = '';
+  let bytes = 0;
+  for (const character of title) {
+    bytes += Buffer.byteLength(character);
+    if (bytes > 140) break;
+    normalizedTitle += character;
+  }
 
   return [snapshot.sourceId, snapshot.metadata.novelId, normalizedTitle || 'novel']
     .filter((segment) => segment.length > 0)

@@ -2,7 +2,7 @@ import { Badge, Group, Paper, Stack, Text, Title } from '@mantine/core';
 import { IconHeartbeat, IconWorld, IconPlayerPlay, IconClock } from '@tabler/icons-react';
 import type { HealthPayload } from '../../server/routes/health';
 import type { ApiTaskSnapshot } from '../../server/routes/control-center';
-import { formatTaskStatus } from '../services/task-status';
+import { formatTaskStatus, taskStatusColor } from '../services/task-status';
 
 interface StatusPanelProps {
   health: HealthPayload | null;
@@ -12,7 +12,7 @@ interface StatusPanelProps {
   currentTaskSourceLabel: string | null;
 }
 export function StatusPanel({ health, errorMessage, sourceCount, currentTask, currentTaskSourceLabel }: StatusPanelProps) {
-  const taskStatus = currentTask ? formatTaskStatus(currentTask.status) : null;
+  const taskStatus = currentTask ? formatTaskStatus(currentTask.status, currentTask.progress) : null;
   return (
     <Paper p="md" radius="lg" style={{ background: 'rgba(31,21,16,0.78)', border: '1px solid rgba(168,133,96,0.18)' }}>
       <Stack gap="sm">
@@ -27,7 +27,7 @@ export function StatusPanel({ health, errorMessage, sourceCount, currentTask, cu
             color={sourceCount > 0 ? 'green' : 'gray'} />
           <StatusItem icon={<IconPlayerPlay size={16} />} label="当前任务"
             value={currentTask ? `${currentTaskSourceLabel} / ${taskStatus}` : '空闲'}
-            color={currentTask ? (currentTask.status === 'running' ? 'blue' : currentTask.status === 'failed' ? 'red' : 'green') : 'gray'} />
+            color={currentTask ? taskStatusColor(currentTask) : 'gray'} />
           <StatusItem icon={<IconClock size={16} />} label="最近更新"
             value={health?.timestamp ?? errorMessage ?? '等待响应'} color="gray" />
         </Group>

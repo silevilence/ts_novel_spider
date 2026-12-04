@@ -44,7 +44,8 @@ export function EbookImportPanel({ opened, onClose, onImported, onOpenBook }: {
         } catch (err) { failures.push(`${file.name}：${err instanceof Error ? err.message : '上传失败'}`); }
       }
       await refresh();
-      setMessage(`上传结束：${files.length - failures.length} 个已接收，${duplicates} 个重复文件已跳过。解析完成后请预览并确认入库。`);
+      const accepted = files.length - failures.length - duplicates;
+      setMessage(`新增 ${accepted} 个文件，跳过重复 ${duplicates} 个，失败 ${failures.length} 个。${accepted ? '解析完成后请预览并确认入库。' : ''}`);
       setError(failures.join('\n'));
     } finally { setUploading(false); }
   };

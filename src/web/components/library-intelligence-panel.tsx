@@ -477,7 +477,7 @@ export function LibraryIntelligencePanel({
                 <Text size="xs" fw={700} tt="uppercase" style={{ letterSpacing: '0.12em', color: '#ffd166' }}>知识图谱</Text>
                 <Title order={3}>实体关系图谱</Title>
                 <p className="panel-note">
-                  支持增量更新、关系重建和全量重跑。下方关系图可拖拽、缩放、联动检索，也能放大到弹窗里单独操作。
+                  实验性功能。先选择至少一个提取模型。全量重做将重新处理全书，可能增加模型用量。
                 </p>
               </div>
               <div className="badge-row intelligence-status-row wrap compact-actions">
@@ -1139,6 +1139,15 @@ function KnowledgeGraphWorkspace({
   const inlineCanvasRef = useRef<HTMLDivElement | null>(null);
   const modalCanvasRef = useRef<HTMLDivElement | null>(null);
   const [fullscreenOpen, setFullscreenOpen] = useState(false);
+  const graphOpener = useRef<HTMLButtonElement>(null);
+  const graphDialog = useRef<HTMLDialogElement>(null);
+
+  useEffect(() => {
+    if (!fullscreenOpen || !graphDialog.current) return;
+    const dialog = graphDialog.current;
+    dialog.showModal();
+    return () => { dialog.close(); graphOpener.current?.focus({ preventScroll: true }); };
+  }, [fullscreenOpen]);
   const [inspectorTab, setInspectorTab] = useState<'inspect' | 'entities' | 'relations'>('inspect');
   const [searchFocused, setSearchFocused] = useState(false);
   const [viewport, setViewport] = useState<GraphViewportState>({ zoom: 0.72, offsetX: 82, offsetY: 56 });
@@ -1809,9 +1818,9 @@ function KnowledgeGraphWorkspace({
             <button type="button" className="ghost-button" onClick={onClearFocus} disabled={!graphExplorer.focusEntity}>
               取消聚焦
             </button>
-            <button type="button" className="ghost-button" onClick={() => setFullscreenOpen(true)}>
+            {!enlarged && <button ref={graphOpener} type="button" className="ghost-button" onClick={() => setFullscreenOpen(true)}>
               放大查看
-            </button>
+            </button>}
             <button type="button" className="ghost-button" onClick={() => zoomByStep(1.15, containerRef.current)}>放大 +</button>
             <button type="button" className="ghost-button" onClick={() => zoomByStep(0.87, containerRef.current)}>缩小 -</button>
             <button type="button" className="ghost-button" onClick={() => fitView(containerRef.current)}>适配</button>
@@ -2025,8 +2034,13 @@ function KnowledgeGraphWorkspace({
     <>
       {renderCanvas(inlineCanvasRef)}
       {fullscreenOpen ? (
-        <div className="reader-directory-overlay graph-preview-overlay graph-modal-overlay" role="presentation" onClick={() => setFullscreenOpen(false)}>
-          <div className="graph-modal-dialog" role="dialog" aria-modal="true" aria-label="知识图谱放大查看" onClick={(event) => event.stopPropagation()}>
+        <dialog ref={graphDialog} className="graph-modal-dialog" aria-label="知识图谱放大查看"
+          onCancel={(event) => { event.preventDefault(); setFullscreenOpen(false); }}
+          onClick={(event) => {
+            if (event.target !== event.currentTarget) return;
+            const bounds = event.currentTarget.getBoundingClientRect();
+            if (event.clientX < bounds.left || event.clientX > bounds.right || event.clientY < bounds.top || event.clientY > bounds.bottom) setFullscreenOpen(false);
+          }}>
             <div className="reader-directory-drawer-header graph-preview-header">
               <div>
                 <p className="eyebrow">图谱放大查看</p>
@@ -2038,8 +2052,7 @@ function KnowledgeGraphWorkspace({
               </button>
             </div>
             {renderCanvas(modalCanvasRef, true)}
-          </div>
-        </div>
+        </dialog>
       ) : null}
     </>
   );

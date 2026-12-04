@@ -33,6 +33,8 @@ test('resolveAppLocation parses library detail and reader routes', () => {
 
   const readerLocation = resolveAppLocation('/library/syosetu/n1000lib/read/chapter-1');
   assert.equal(readerLocation.view, 'reader');
+  assert.equal(readerLocation.editChapter, undefined);
+  assert.equal(resolveAppLocation('/library/manual/book/read/chapter/edit').editChapter, true);
   assert.equal(readerLocation.chapterId, 'chapter-1');
   assert.equal(buildLibraryNovelPath('syosetu', 'n1000lib'), '/library/syosetu/n1000lib');
   assert.equal(

@@ -5,7 +5,7 @@ import { StatusPanel } from './status-panel';
 import type { ControlCenterModel } from '../services/control-center-model';
 import type { ApiTaskSnapshot } from '../../server/routes/control-center';
 import { calculateRemainingTaskChapters } from '../services/library-view';
-import { formatTaskStatus, isActiveTaskStatus } from '../services/task-status';
+import { formatTaskStatus, isActiveTaskStatus, taskStatusColor } from '../services/task-status';
 
 interface MonitorDashboardProps {
   model: ControlCenterModel;
@@ -39,7 +39,7 @@ export function MonitorDashboard({ model }: MonitorDashboardProps) {
               label=""
             >
               <Badge variant="light" color={model.streamState === 'connected' ? 'green' : model.streamState === 'reconnecting' ? 'yellow' : 'gray'} size="lg">
-                {formatStreamState(model.streamState)}
+                {model.currentTask && isActiveTaskStatus(model.currentTask.status) ? formatStreamState(model.streamState) : '空闲 · 无需实时连接'}
               </Badge>
             </Indicator>
             <Badge variant="light" color="gray" size="lg">{model.recentTasks.length} 条任务</Badge>
@@ -116,15 +116,12 @@ function TaskTimelineItem({ task, isActive, isLast, sourceLabel, onPick }: {
   sourceLabel: string;
   onPick: () => void;
 }) {
-  const statusIcon = task.status === 'completed' ? <IconCheck size={14} />
-    : task.status === 'failed' || task.status === 'aborted' ? <IconX size={14} />
+  const statusIcon = task.status === 'completed' && task.progress.failedChapters === 0 ? <IconCheck size={14} />
+    : task.status === 'failed' || task.status === 'aborted' || task.status === 'completed' ? <IconX size={14} />
     : task.status === 'running' ? <IconPlayerPlay size={14} />
     : <IconClock size={14} />;
 
-  const statusColor = task.status === 'completed' ? 'green'
-    : task.status === 'failed' || task.status === 'aborted' ? 'red'
-    : task.status === 'running' ? 'blue'
-    : 'yellow';
+  const statusColor = taskStatusColor(task);
 
   return (
     <Group gap={0} wrap="nowrap" style={{ position: 'relative', minHeight: 44 }}>
@@ -159,10 +156,10 @@ function TaskTimelineItem({ task, isActive, isLast, sourceLabel, onPick }: {
         <Group justify="space-between" wrap="nowrap" style={{ width: '100%' }}>
           <Stack gap={0}>
             <Text size="xs" fw={isActive ? 600 : 400} truncate>{sourceLabel} / {task.novelId}</Text>
-            <Text size="xs" c="dimmed">{task.progress.catalogChapters} 章 · {task.progress.completedChapters} 完成</Text>
+            <Text size="xs" c="dimmed">本次 {task.progress.queuedChapters} 章 · 成功 {task.progress.completedChapters}</Text>
           </Stack>
           <Badge size="xs" variant="light" color={statusColor}>
-            {formatTaskStatus(task.status)}
+            {formatTaskStatus(task.status, task.progress)}
           </Badge>
         </Group>
       </Button>
@@ -203,15 +200,15 @@ function CurrentTaskDetail({ currentTask, sourceLabel, onRetryFailed, onBrowserC
               {`source: ${currentTask.sourceId}  novel: ${currentTask.novelId}  chapters: ${currentTask.progress.catalogChapters}`}
             </Code>
           </div>
-          <Badge variant="light" color={currentTask.status === 'completed' ? 'green' : currentTask.status === 'failed' ? 'red' : 'yellow'}>
-            {formatTaskStatus(currentTask.status)}
+          <Badge variant="light" color={taskStatusColor(currentTask)}>
+            {formatTaskStatus(currentTask.status, progress)}
           </Badge>
         </Group>
 
         {/* 总进度条 */}
         <div>
           <Group justify="space-between" mb={4}>
-            <Text size="xs" c="dimmed">总体进度</Text>
+            <Text size="xs" c="dimmed">本次处理进度</Text>
             <Text size="xs" c="dimmed">{progress?.percent ?? 0}%</Text>
           </Group>
           <Progress value={progress?.percent ?? 0} size="sm" color="orange" striped={currentTask.status === 'running'} animated={currentTask.status === 'running'} />
@@ -219,7 +216,8 @@ function CurrentTaskDetail({ currentTask, sourceLabel, onRetryFailed, onBrowserC
 
         <Group gap="xs">
           <Badge variant="light" size="sm" color="gray">目录 {progress?.catalogChapters ?? 0}</Badge>
-          <Badge variant="light" size="sm" color="green">完成 {progress?.completedChapters ?? 0}</Badge>
+          <Badge variant="light" size="sm" color="blue">本次 {progress?.queuedChapters ?? 0}</Badge>
+          <Badge variant="light" size="sm" color="green">成功 {progress?.completedChapters ?? 0}</Badge>
           <Badge variant="light" size="sm" color="red">失败 {progress?.failedChapters ?? 0}</Badge>
           <Badge variant="light" size="sm" color="yellow">待处理 {remainingChapters}</Badge>
         </Group>

@@ -131,6 +131,15 @@ test('buildTextPreview collapses line breaks and truncates long text', () => {
   });
 });
 
+test('a one-chapter task does not count unselected catalog chapters as pending', () => {
+  for (const [completedChapters, failedChapters, label] of [[0, 1, '本次全部失败'], [1, 0, '已采集']] as const) {
+    const progress = { catalogChapters: 3, queuedChapters: 1, completedChapters, failedChapters };
+    assert.equal(calculateRemainingTaskChapters(progress), 0);
+    assert.equal(formatLibraryTaskStatus('completed', progress), label);
+  }
+  assert.equal(formatLibraryTaskStatus('completed', { completedChapters: 1, failedChapters: 1 }), '部分失败');
+});
+
 test('calculateRemainingTaskChapters excludes completed and failed chapters from pending count', () => {
   assert.equal(calculateRemainingTaskChapters({
     catalogChapters: 83,

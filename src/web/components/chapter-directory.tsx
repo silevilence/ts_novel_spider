@@ -223,11 +223,12 @@ export function ChapterDirectory({
                                   </Group>
                                 </Stack>
                               ) : (
-                                <Group gap="xs" wrap="nowrap" style={{ cursor: chapter.wasDownloaded ? 'pointer' : 'default' }}
-                                  onClick={() => chapter.wasDownloaded ? onPickChapter?.(chapter.id) : undefined}>
+                                <Group gap="xs" wrap="nowrap">
                                   <div style={{ flex: 1 }}>
                                     <Text size="xs" c="dimmed">#{chapter.index}</Text>
-                                    <Text size="sm" fw={500}>{chapter.title}</Text>
+                                    {chapter.wasDownloaded && onPickChapter
+                                      ? <Text component="button" type="button" className="chapter-read-button" size="sm" fw={500} onClick={() => onPickChapter(chapter.id)}>{chapter.title}</Text>
+                                      : <Text size="sm" fw={500}>{chapter.title}</Text>}
                                   </div>
                                   <Group gap={4} wrap="wrap" justify="flex-end" style={{ flex: '0 0 auto', maxWidth: '60%' }}>
                                     {isActive ? <Badge variant="light" color="green" size="xs">阅读中</Badge> : null}

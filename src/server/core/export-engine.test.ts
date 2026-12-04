@@ -49,6 +49,7 @@ test('LocalExportEngine preserves chapter section dividers across export formats
     };
 
     const markdownArtifact = await engine.generate(snapshot, 'markdown');
+    assert.match(markdownArtifact.fileName, /深夜の迷宮\.md\.zip$/u);
     const markdownZip = await JSZip.loadAsync(fs.readFileSync(markdownArtifact.filePath));
     const markdownEntry = markdownZip.file(/\.md$/u)[0];
     assert.ok(markdownEntry);

@@ -64,13 +64,14 @@ export function App() {
   }, []);
 
   function navigate(nextPath: string) {
-    const resolvedLocation = resolveAppLocation(nextPath);
+    const url = new URL(nextPath, window.location.origin);
+    const resolvedLocation = resolveAppLocation(url.pathname);
 
     if (resolvedLocation.path === currentLocation.path) {
       return;
     }
 
-    window.history.pushState(null, '', resolvedLocation.path);
+    window.history.pushState(null, '', resolvedLocation.path + url.search + url.hash);
     setCurrentLocation(resolvedLocation);
     window.scrollTo({ top: 0, behavior: 'auto' });
   }
@@ -88,7 +89,7 @@ export function App() {
         getSourceLabel={model.getSourceLabel}
       >
         {activeRoute.id === 'control' ? (
-          <ControlConsole model={model} onOpenSettings={() => navigate('/settings')} />
+          <ControlConsole model={model} onOpenSettings={(section) => navigate(section ? '/settings#' + section : '/settings')} />
         ) : null}
         {activeRoute.id === 'library' ? (
           <LibraryWorkspace model={libraryModel} onOpenControl={() => navigate('/')} onNotify={pushNotice} />

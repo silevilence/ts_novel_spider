@@ -12,6 +12,24 @@ import {
   waitForServerListening,
 } from './library-test-helpers';
 
+test('direct OPDS dashboard navigation serves the SPA while unknown feed paths stay 404', async (t) => {
+  const fixture = fs.mkdtempSync(path.join(os.tmpdir(), 'opds-dashboard-'));
+  const dist = path.join(fixture, 'dist', 'web');
+  fs.mkdirSync(dist, { recursive: true });
+  fs.writeFileSync(path.join(dist, 'index.html'), '<!doctype html><title>dashboard fixture</title>');
+  const cwd = t.mock.method(process, 'cwd', () => fixture);
+  const { app, cleanup } = createLibraryServer();
+  cwd.mock.restore();
+  const server = app.listen(0, '127.0.0.1');
+  try {
+    const baseUrl = await waitForServerListening(server);
+    const dashboard = await fetch(baseUrl + '/opds-dashboard');
+    assert.equal(dashboard.status, 200);
+    assert.match(await dashboard.text(), /dashboard fixture/);
+    assert.equal((await fetch(baseUrl + '/opds/unknown-feed')).status, 404);
+  } finally { await closeServer(server); cleanup(); fs.rmSync(fixture, { recursive: true }); }
+});
+
 test('OPDS query includes aliases but excludes hidden and trashed books', async () => {
   const { app, cleanup, repository } = createLibraryServer();
   const server = app.listen(0, '127.0.0.1');

@@ -1,5 +1,4 @@
 import type { LibraryNovelDetailPayload } from '../../server/routes/library';
-import type { ApiTaskSnapshot } from '../../server/routes/control-center';
 import type { ChapterDirectoryEntry } from '../components/chapter-directory';
 
 interface ChapterMediaSummaryInput {
@@ -104,20 +103,7 @@ export function summarizeChapterMedia(
   };
 }
 
-export function formatLibraryTaskStatus(status: ApiTaskSnapshot['status']): string {
-  switch (status) {
-    case 'queued':
-      return '排队中';
-    case 'running':
-      return '执行中';
-    case 'completed':
-      return '已采集';
-    case 'failed':
-      return '已失败';
-    default:
-      return status;
-  }
-}
+export { formatTaskStatus as formatLibraryTaskStatus } from './task-status';
 
 export function buildTextPreview(content: string | null | undefined, maxLength: number): TextPreview {
   const fullText = normalizeFullText(content);
@@ -144,9 +130,7 @@ export function calculateRemainingTaskChapters(progress: TaskProgressLike | null
   }
 
   const settled = progress.completedChapters + progress.failedChapters;
-  const totalKnown = Math.max(progress.catalogChapters, progress.queuedChapters, settled);
-
-  return Math.max(0, totalKnown - settled);
+  return Math.max(0, progress.queuedChapters - settled);
 }
 
 export function splitChapterContent(content: string): string[] {

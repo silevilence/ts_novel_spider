@@ -39,6 +39,22 @@ interface TaskSubmissionOptions {
   chapterRetryCount: number;
 }
 
+function readTaskDefaults() {
+  const defaults = { forceRefetch: false, chapterConcurrency: 4, chapterRetryCount: 1 };
+  try {
+    const stored = JSON.parse(window.localStorage.getItem('capture-task-defaults') ?? 'null') as Partial<typeof defaults> | null;
+    return {
+      forceRefetch: stored?.forceRefetch === true,
+      chapterConcurrency: validatedInteger(stored?.chapterConcurrency, 1, 12, defaults.chapterConcurrency),
+      chapterRetryCount: validatedInteger(stored?.chapterRetryCount, 0, 5, defaults.chapterRetryCount),
+    };
+  } catch { return defaults; }
+}
+
+function validatedInteger(value: unknown, min: number, max: number, fallback: number) {
+  return typeof value === 'number' && Number.isInteger(value) && value >= min && value <= max ? value : fallback;
+}
+
 export interface ControlCenterModel {
   health: HealthPayload | null;
   errorMessage: string | null;
@@ -69,7 +85,7 @@ export interface ControlCenterModel {
   setCaptureKind: (value: 'direct' | 'browser') => void;
   handleSourceChange: (sourceId: string) => void;
   handlePreviewSubmit: () => Promise<void>;
-  handleCreateTask: (chapterIds?: string[]) => Promise<void>;
+  handleCreateTask: () => Promise<void>;
   handlePickTask: (taskId: string) => Promise<void>;
   handleRetryFailed: () => Promise<void>;
   handleBrowserTaskControl: (action: 'pause' | 'continue' | 'abort') => Promise<void>;
@@ -97,9 +113,12 @@ export function useControlCenterModel(onNotice: (notice: NoticeInput) => void): 
   const [previewBusy, setPreviewBusy] = useState(false);
   const [taskBusy, setTaskBusy] = useState(false);
   const [streamState, setStreamState] = useState<'idle' | 'connected' | 'reconnecting'>('idle');
-  const [forceRefetch, setForceRefetch] = useState(false);
-  const [chapterConcurrency, setChapterConcurrencyState] = useState(4);
-  const [chapterRetryCount, setChapterRetryCountState] = useState(1);
+  const [taskDefaults, setTaskDefaults] = useState(readTaskDefaults);
+  const { forceRefetch, chapterConcurrency, chapterRetryCount } = taskDefaults;
+  useEffect(() => {
+    try { window.localStorage.setItem('capture-task-defaults', JSON.stringify(taskDefaults)); }
+    catch { /* 当前会话仍可使用选定的参数。 */ }
+  }, [taskDefaults]);
   const [captureKind, setCaptureKindState] = useState<'direct' | 'browser'>('direct');
   const lastObservedTaskRef = useRef<{ id: string; status: ApiTaskSnapshot['status'] } | null>(null);
   const publishNotice = useEffectEvent(onNotice);
@@ -141,7 +160,6 @@ export function useControlCenterModel(onNotice: (notice: NoticeInput) => void): 
       if (generation !== previewGeneration.current) return;
       const message = error instanceof Error ? error.message : 'Preview request failed.';
       setPreviewError(message);
-      publishNotice({ tone: 'error', title: '目录解析失败', message });
     } finally {
       if (generation === previewGeneration.current) setPreviewBusy(false);
     }
@@ -247,9 +265,9 @@ export function useControlCenterModel(onNotice: (notice: NoticeInput) => void): 
       (currentTask.status === 'completed' || currentTask.status === 'failed' || currentTask.status === 'aborted')
     ) {
       publishNotice({
-        tone: currentTask.status === 'completed' ? 'success' : 'error',
-        title: currentTask.status === 'completed' ? '采集任务已结束' : '采集任务失败',
-        message: `${currentTask.novelId} 已结束，失败章节 ${currentTask.failures.length} 章。`,
+        tone: currentTask.status === 'completed' && currentTask.progress.failedChapters === 0 ? 'success' : 'error',
+        title: formatTaskStatus(currentTask.status, currentTask.progress),
+        message: `${currentTask.novelId} 已结束，成功 ${currentTask.progress.completedChapters} 章，失败 ${currentTask.progress.failedChapters} 章。`,
       });
     }
 
@@ -302,7 +320,8 @@ export function useControlCenterModel(onNotice: (notice: NoticeInput) => void): 
     }
   }
 
-  async function handleCreateTask(chapterIds?: string[]) {
+  async function handleCreateTask() {
+    if (preview && selectedChapterIds.length === 0) return;
     const trimmedNovelId = novelId.trim();
     if (selectedSourceId.length === 0 || trimmedNovelId.length === 0) {
       return;
@@ -310,7 +329,7 @@ export function useControlCenterModel(onNotice: (notice: NoticeInput) => void): 
 
     try {
       const target = resolveNovelTarget(selectedSourceId, trimmedNovelId);
-      await submitTask({ ...target, kind: captureKind }, chapterIds);
+      await submitTask({ ...target, kind: captureKind }, preview ? selectedChapterIds : undefined);
     } catch (error) { setTargetError((error as Error).message); }
   }
 
@@ -421,11 +440,11 @@ export function useControlCenterModel(onNotice: (notice: NoticeInput) => void): 
   }
 
   function setChapterConcurrency(value: number) {
-    setChapterConcurrencyState(Math.min(12, Math.max(1, value || 1)));
+    setTaskDefaults((current) => ({ ...current, chapterConcurrency: Math.min(12, Math.max(1, Math.trunc(value) || 1)) }));
   }
 
   function setChapterRetryCount(value: number) {
-    setChapterRetryCountState(Math.min(5, Math.max(0, value || 0)));
+    setTaskDefaults((current) => ({ ...current, chapterRetryCount: Math.min(5, Math.max(0, Math.trunc(value) || 0)) }));
   }
 
   return {
@@ -452,7 +471,7 @@ export function useControlCenterModel(onNotice: (notice: NoticeInput) => void): 
     captureKind,
     getSourceLabel,
     setNovelId,
-    setForceRefetch,
+    setForceRefetch: (value) => setTaskDefaults((current) => ({ ...current, forceRefetch: value })),
     setChapterConcurrency,
     setChapterRetryCount,
     setCaptureKind: (value) => {

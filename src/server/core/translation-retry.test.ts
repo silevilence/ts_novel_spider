@@ -33,6 +33,18 @@ function repository() {
 }
 const input = { sourceId: 'manual', novelId: 'n', chapterId: 'c', sourceLang: 'ja', targetLang: 'zh-CN', glossary };
 
+test('missing or disabled translation routes do not create a failed run', () => {
+  const db = repository();
+  try {
+    db.saveChapterContent('manual', 'n', { chapterId: 'c', index: 1, title: '章', url: '', content: '正文' });
+    const service = new TranslationService(db, new SystemPreferencesService());
+    assert.throws(() => service.startTranslation('manual', 'n'), /可用的翻译模型/);
+    assert.equal(service.getTranslationBuild('manual', 'n'), null);
+    assert.throws(() => new TranslationService(db, prefs('general')).startTranslation('manual', 'n', 'p:missing'), /可用的翻译模型/);
+    assert.equal(service.getTranslationBuild('manual', 'n'), null);
+  } finally { db.close(); }
+});
+
 test('scoped translation excludes metadata and other chapters, rejects conflicts and preserves old text on failure', async (t) => {
   const db = repository();
   const preferences = prefs('bilibili-index-translate');

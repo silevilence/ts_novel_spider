@@ -7,6 +7,7 @@ export interface AppLocation {
   sourceId: string | null;
   novelId: string | null;
   chapterId: string | null;
+  editChapter?: boolean;
 }
 
 export interface AppRouteDefinition {
@@ -97,7 +98,7 @@ export function resolveAppLocation(pathname: string): AppLocation {
     throw new Error('APP_ROUTES must define a library route.');
   }
 
-  const readerMatch = normalizedPath.match(/^\/library\/([^/]+)\/([^/]+)\/read\/([^/]+)$/);
+  const readerMatch = normalizedPath.match(/^\/library\/([^/]+)\/([^/]+)\/read\/([^/]+)(\/edit)?$/);
   if (readerMatch) {
     return {
       route: libraryRoute,
@@ -106,6 +107,7 @@ export function resolveAppLocation(pathname: string): AppLocation {
       sourceId: decodeURIComponent(readerMatch[1] ?? ''),
       novelId: decodeURIComponent(readerMatch[2] ?? ''),
       chapterId: decodeURIComponent(readerMatch[3] ?? ''),
+      ...(readerMatch[4] && readerMatch[1] === 'manual' ? { editChapter: true } : {}),
     };
   }
 

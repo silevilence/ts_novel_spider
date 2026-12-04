@@ -460,7 +460,7 @@ export class BrowserCaptureService {
       const disconnected = context.taskId ? this.#tasksThatUsedConnection.has(context.taskId) : false;
       throw new BrowserTransportError(
         disconnected ? 'transport_disconnected' : 'transport_unavailable',
-        disconnected ? 'Browser transport disconnected while the task was running.' : 'No paired browser extension is connected.',
+        disconnected ? '采集时扩展已断开连接，请重新连接后重试。' : '扩展尚未连接，请检查配对与连接状态后重试。',
       );
     }
     if (context.taskId && this.#pausedTasks.has(context.taskId)) {

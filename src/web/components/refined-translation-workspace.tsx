@@ -201,15 +201,17 @@ export function RefinedTranslationWorkspace({ onNotify }: Props) {
     const selectionVersion = ++chapterSelectionVersionRef.current;
     chapterIdRef.current = id;
     setChapterId(id);
+    setSegments([]);
     const chapter = await fetchRefinedChapter(selectedId, id);
     if (selectionVersion !== chapterSelectionVersionRef.current) return;
     setSegments(chapter.segments);
   };
 
   const saveSegment = async (index: number, text: string) => {
-    if (!selectedId || !chapterId) return;
-    await updateRefinedSegment(selectedId, chapterId, index, text);
-    setSegments((current) => current.map((segment) => segment.paragraphIndex === index ? { ...segment, translatedText: text, status: text.trim() ? 'translated' : 'pending' } : segment));
+    const target = segments.find((segment) => segment.paragraphIndex === index);
+    if (!target || target.taskId !== selectedId || target.chapterId !== chapterId) throw new Error('章节已切换，请返回原段落保存。');
+    await updateRefinedSegment(target.taskId, target.chapterId, index, text, text.trim() ? 'translated' : 'pending');
+    setSegments((current) => current.map((segment) => segment.id === target.id ? { ...segment, translatedText: text, status: text.trim() ? 'translated' : 'pending' } : segment));
   };
 
   const runAction = async (action: TaskAction) => {

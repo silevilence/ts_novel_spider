@@ -18,6 +18,20 @@ export function isActiveTaskStatus(status: ApiTaskSnapshot['status']): boolean {
   return ACTIVE_TASK_STATUSES.has(status);
 }
 
-export function formatTaskStatus(status: ApiTaskSnapshot['status']): string {
+type TaskOutcome = Pick<ApiTaskSnapshot['progress'], 'completedChapters' | 'failedChapters'>;
+
+export function formatTaskStatus(status: ApiTaskSnapshot['status'], progress?: TaskOutcome): string {
+  if (status === 'completed' && progress && progress.failedChapters > 0) {
+    return progress.completedChapters > 0 ? '部分失败' : '本次全部失败';
+  }
   return TASK_STATUS_LABELS[status];
+}
+
+export function taskStatusColor(task: Pick<ApiTaskSnapshot, 'status' | 'progress'>): string {
+  if (task.status === 'completed') {
+    if (!task.progress.failedChapters) return 'green';
+    return task.progress.completedChapters ? 'orange' : 'red';
+  }
+  if (task.status === 'failed' || task.status === 'aborted') return 'red';
+  return task.status === 'running' ? 'blue' : 'yellow';
 }

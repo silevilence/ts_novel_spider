@@ -530,6 +530,40 @@ button:focus-visible {
   overflow-wrap: anywhere;
 }
 
+.chapter-read-button {
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+
+.chapter-read-button:hover { text-decoration: underline; }
+.chapter-read-button:focus-visible { outline: 2px solid var(--mantine-color-orange-4); }
+
+.reader-tools {
+  position: fixed;
+  right: 24px;
+  bottom: 80px;
+  z-index: var(--z-fab);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+@media (max-width: 64em) {
+  .reader-tools {
+    position: static;
+    flex-direction: row;
+    justify-content: flex-end;
+  }
+}
+
+.reader-copy[data-source-format="txt"] p {
+  white-space: pre-wrap;
+}
+
 .reader-copy p {
   margin: 0;
   line-height: 1.9;
@@ -1564,18 +1598,15 @@ button.graph-node:focus-visible {
   grid-column: 1 / -1;
 }
 
-.graph-modal-overlay {
-  position: fixed;
-  inset: 0;
-  z-index: 80;
-  display: flex;
-  justify-content: center;
-  align-items: stretch;
-  padding: 1rem;
+.graph-modal-dialog::backdrop {
+  background: rgba(12, 8, 6, 0.76);
 }
 
 .graph-modal-dialog {
-  position: relative;
+  position: fixed;
+  inset: 0;
+  margin: auto;
+  color: inherit;
   width: min(1680px, calc(100vw - 2rem));
   height: calc(100vh - 2rem);
   max-height: calc(100vh - 2rem);

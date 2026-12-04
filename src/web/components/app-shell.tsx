@@ -80,8 +80,9 @@ export function AppShell({
   const [navOpen, { toggle: toggleNav, close: closeNav }] = useDisclosure(false);
   const isMobile = useMediaQuery(`(max-width: ${theme.breakpoints.sm})`);
 
+  const lastUpdated = health?.timestamp ? new Date(health.timestamp).toLocaleString('zh-CN', { timeZoneName: 'short' }) : '等待响应';
   const currentTaskLabel = currentTask
-    ? `${getSourceLabel(currentTask.sourceId)} / ${formatTaskStatus(currentTask.status)}`
+    ? `${getSourceLabel(currentTask.sourceId)} / ${formatTaskStatus(currentTask.status, currentTask.progress)}`
     : '空闲';
   const isConnected = health?.status === 'ok';
   const hasActiveTask = currentTask?.status === 'running' || currentTask?.status === 'queued';
@@ -254,7 +255,7 @@ export function AppShell({
                 {sourceCount > 0 ? `${sourceCount} 个站点` : '加载中'}
               </Badge>
               <Badge variant="light" color="gray" leftSection={<IconClock size={12} />} size="lg">
-                {health?.timestamp ?? '等待响应'}
+                {lastUpdated}
               </Badge>
             </Group>
           </Stack>
@@ -296,7 +297,8 @@ export function AppShell({
           />
           <SummaryCard
             label="最近更新"
-            value={health?.timestamp ?? '等待响应'}
+            rawValue={health?.timestamp}
+            value={lastUpdated}
             color="gray"
           />
         </Stack>
@@ -316,10 +318,12 @@ function SummaryCard({
   label,
   value,
   color,
+  rawValue,
 }: {
   label: string;
   value: string;
   color: string;
+  rawValue?: string | undefined;
 }) {
   return (
     <Paper
@@ -336,6 +340,7 @@ function SummaryCard({
       <Badge variant="light" color={color} fullWidth>
         {value}
       </Badge>
+      {rawValue && <details><summary>原始时间</summary><Text size="xs">{rawValue}</Text></details>}
     </Paper>
   );
 }

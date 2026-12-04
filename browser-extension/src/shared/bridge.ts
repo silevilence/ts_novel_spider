@@ -67,7 +67,7 @@ export type ClientMessage = {
 export type RuntimeMessage =
   | { type: 'get_state' }
   | { type: 'reconnect' }
-  | { type: 'task_control'; action: BridgeTaskControl }
+  | { type: 'task_control'; taskId?: string; action: BridgeTaskControl }
   | { type: 'capture_pending' }
   | { type: 'open_catalog' }
   | { type: 'developer_export_html' }

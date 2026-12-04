@@ -719,6 +719,11 @@ export class TranslationService {
       throw new Error('当前没有已下载的章节，请先抓取章节内容后再启动翻译。');
     }
 
+    const novelModel = profile.translationModels[0];
+    const defaultKey = novelModel?.providerId && novelModel.modelId ? `${novelModel.providerId}:${novelModel.modelId}` : undefined;
+    const route = resolveTranslationModel(this.#preferences, modelOverride || defaultKey);
+    if (!route) throw new Error('没有可用的翻译模型。请在全局设置中配置并启用支持对话的模型。');
+
     // 构建完整翻译单元队列（元数据→卷→章节）
     const allUnits = TranslationService.buildTranslationUnits(
       { chapters: downloadedChapters, metadata: snapshot!.metadata },
@@ -792,7 +797,7 @@ export class TranslationService {
         sourceId, novelId, units: remainingUnits, totalUnitCount, realChapterCount,
         sourceLang: profile.sourceLang, targetLang: profile.targetLang, glossaryVersion, profileVersion,
         startTranslated: completedUnitCount, startTotalParagraphs: completedParagraphCount,
-        modelOverride, resumeIncomplete: canResume, run,
+        modelOverride: `${route.providerId}:${route.modelId}`, resumeIncomplete: canResume, run,
       }).catch((error: unknown) => {
         this.#abortControllers.delete(`${sourceId}:${novelId}`);
         const current = this.#repository.getTranslationBuild(sourceId, novelId);
@@ -825,13 +830,10 @@ export class TranslationService {
     const { sourceId, novelId, units, totalUnitCount, realChapterCount, sourceLang, targetLang,
       glossaryVersion, profileVersion, startTranslated, startTotalParagraphs, resumeIncomplete, run } = options;
     const { runId, runStartedAt } = run;
-    let { modelOverride } = options;
+    const { modelOverride } = options;
     const terms = this.#repository.listTranslationTerms(sourceId, novelId, 'confirmed');
     const profile = this.getTranslationProfile(sourceId, novelId);
     const paragraphsPerBatch = profile?.translationConcurrency ?? 2;
-    const novelModel = profile?.translationModels[0];
-    modelOverride ??= novelModel?.providerId && novelModel.modelId
-      ? `${novelModel.providerId}:${novelModel.modelId}` : undefined;
 
     // 解析翻译模型的上下文窗口设置（若配置了则按 Token 截断，否则按条目数）
     let contextWindowTokens = 0;

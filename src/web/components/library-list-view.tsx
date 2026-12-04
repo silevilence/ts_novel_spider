@@ -8,7 +8,7 @@ import { IconBook, IconSearch, IconArrowRight, IconDots, IconFileDownload, IconB
 import { buildTextPreview } from '../services/library-view';
 import type { LibraryModel } from '../services/library-model';
 import { DescriptionDialogState } from './library-shared';
-import { createManualLibraryNovel, fetchLibraryNovelPurgeStatus, fetchTrashedLibraryNovels, moveLibraryNovelToTrash, purgeLibraryNovel, restoreLibraryNovelFromTrash } from '../services/api';
+import { createManualLibraryNovel, type TrashedNovel, fetchTrashedLibraryNovels, moveLibraryNovelToTrash, purgeLibraryNovel, restoreLibraryNovelFromTrash } from '../services/api';
 
 interface LibraryListViewProps {
   model: LibraryModel;
@@ -32,10 +32,11 @@ export function LibraryListView({ model, onOpenControl, onNotify }: LibraryListV
   const [sourceFilter, setSourceFilter] = useState<string | null>(null);
   const [tagFilter, setTagFilter] = useState<string | null>(null);
   const sourceName = (novel: LibraryModel['novels'][number]) => novel.origin === 'imported' ? 'imported' : novel.sourceId;
+  const filterSummary = [model.searchQuery.trim(), sourceFilter, tagFilter].filter(Boolean).join(' · ');
   const visibleNovels = model.novels.filter(novel => (!sourceFilter || sourceName(novel) === sourceFilter) && (!tagFilter || novel.metadata.tags.includes(tagFilter)));
   const [manualDialogOpen, setManualDialogOpen] = useState(false);
   const [trashOpen, setTrashOpen] = useState(false);
-  const [trashedNovels, setTrashedNovels] = useState<LibraryModel['novels']>([]);
+  const [trashedNovels, setTrashedNovels] = useState<TrashedNovel[]>([]);
   const [pendingTrash, setPendingTrash] = useState<LibraryModel['novels'][number] | null>(null);
   const [trashBusy, setTrashBusy] = useState(false);
   const [trashLoading, setTrashLoading] = useState(false);
@@ -129,10 +130,10 @@ export function LibraryListView({ model, onOpenControl, onNotify }: LibraryListV
 
         {visibleNovels.length === 0 ? (
           <Stack align="center" gap="md" py="xl">
-            <Text c="dimmed">{model.loading ? '正在读取书库...' : '没有匹配的书籍，可调整筛选或导入文件。'}</Text>
-            {!model.loading ? (
-              <Button variant="filled" color="brand" onClick={onOpenControl}>去采集第一本作品</Button>
-            ) : null}
+            <Text c="dimmed">{model.loading ? '正在读取书库...' : filterSummary ? `没有找到匹配「${filterSummary}」的书籍。` : model.errorMessage ? '暂时无法显示书库。' : '书库中还没有作品。'}</Text>
+            {!model.loading && !model.errorMessage && (filterSummary
+              ? <Button variant="light" onClick={() => { setSourceFilter(null); setTagFilter(null); model.clearSearch(); }}>清除搜索与筛选</Button>
+              : <Button variant="filled" color="brand" onClick={onOpenControl}>去采集第一本作品</Button>)}
           </Stack>
         ) : (
           <SimpleGrid cols={{ base: 1, sm: 2, lg: 3 }} spacing="md">
@@ -246,7 +247,7 @@ export function LibraryListView({ model, onOpenControl, onNotify }: LibraryListV
           {trashLoading ? <Text role="status">正在读取回收站…</Text> : trashedNovels.length ? trashedNovels.map((novel) => (
             <Paper key={`${novel.sourceId}-${novel.metadata.novelId}`} p="sm">
               <Group justify="space-between">
-                <div><Text fw={600}>{novel.metadata.title}</Text><Text size="xs" c="dimmed">{novel.ebook ? '导入电子书 · 恢复后可阅读和导出' : `${novel.sourceId} · 已移入回收站（只读）`}</Text></div>
+                <div><Text fw={600}>{novel.metadata.title}</Text><Text size="xs" c="dimmed">{novel.ebook ? '导入电子书 · 恢复后可阅读和导出' : `${novel.sourceId} · 已移入回收站（只读）`}</Text><Text size="xs" c="dimmed">{!novel.purgeStatus ? '保留期状态未返回，请刷新回收站。' : novel.purgeStatus.canPurge ? '保留期已满，可永久删除。' : `还需保留 ${novel.purgeStatus.remainingDays} 天。`}</Text></div>
                 <Group gap="xs">
                   {!novel.ebook ? <Button size="compact-xs" variant="subtle" onClick={() => { setTrashOpen(false); model.openNovel(novel.sourceId, novel.metadata.novelId); }}>查看</Button> : null}
                   <Button size="compact-xs" disabled={trashBusy} onClick={() => void mutateTrash(async () => {
@@ -254,9 +255,7 @@ export function LibraryListView({ model, onOpenControl, onNotify }: LibraryListV
                     setTrashedNovels((await fetchTrashedLibraryNovels()).novels); await model.refresh();
                     onNotify({ tone: 'success', title: '已恢复小说', message: '已恢复原有定时更新与 OPDS 状态。' });
                   })}>恢复</Button>
-                  <Button size="compact-xs" color="red" variant="light" disabled={trashBusy} onClick={() => void mutateTrash(async () => {
-                    const status = await fetchLibraryNovelPurgeStatus(novel.sourceId, novel.metadata.novelId);
-                    if (!status.canPurge) { onNotify({ tone: 'info', title: '暂不可永久删除', message: `还需保留 ${status.remainingDays} 天。` }); return; }
+                  <Button size="compact-xs" color="red" variant="light" disabled={trashBusy || !novel.purgeStatus?.canPurge} onClick={() => void mutateTrash(async () => {
                     if (!window.confirm(`永久删除《${novel.metadata.title}》及所有关联数据？`)) return;
                     await purgeLibraryNovel(novel.sourceId, novel.metadata.novelId);
                     setTrashedNovels((await fetchTrashedLibraryNovels()).novels);

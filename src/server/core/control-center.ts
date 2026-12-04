@@ -1136,8 +1136,9 @@ export class ControlCenterService {
     return this.#repository.isNovelTrashed(sourceId, novelId);
   }
 
-  listTrashedLibraryNovels(): LibraryNovelSummary[] {
+  listTrashedLibraryNovels() {
     return this.#repository.listTrashedNovels().map((novel) => ({
+      purgeStatus: novel.purgeStatus,
       ...this.ebookMetadata(novel.sourceId, novel.metadata.novelId),
       sourceId: novel.sourceId, metadata: novel.metadata, updatedAt: novel.updatedAt,
       downloadedChapters: novel.downloadedChapters, failedChapters: novel.failedChapters, indexedChapters: novel.indexedChapters,

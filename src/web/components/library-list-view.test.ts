@@ -27,7 +27,7 @@ test('library trash confirms before mutation, hides unavailable imported details
       }
       if (url.endsWith('/trash')) {
         if (failList) return Response.json({ message: '测试读取失败' }, { status: 500 });
-        return Response.json({ novels: trashed ? [book] : [] });
+        return Response.json({ novels: trashed ? [{ ...book, purgeStatus: { canPurge: false, remainingDays: 15, deletedAt: new Date().toISOString() } }] : [] });
       }
       return Response.json({ imports: [] });
     },
@@ -58,6 +58,8 @@ test('library trash confirms before mutation, hides unavailable imported details
     await act(async () => button('回收站').click());
     assert.match(window.document.body.textContent, /恢复后可阅读和导出/);
     assert.equal(button('查看'), undefined);
+    assert.equal(button('永久删除').disabled, true);
+    assert.match(window.document.body.textContent, /还需保留 15 天/);
     await act(async () => button('恢复').click());
     assert.match(window.document.body.textContent, /测试恢复失败/);
     assert(button('恢复'));

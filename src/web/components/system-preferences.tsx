@@ -75,11 +75,18 @@ const PANEL_ICON_SIZE = 20;
 
 export function SystemPreferences({ model, onNotify }: SystemPreferencesProps) {
   const theme = useMantineTheme();
-  const [initialPanels] = useState(() => window.location.hash === '#notifications' ? ['notifications'] : []);
-
+  const [openPanels, setOpenPanels] = useState<string[]>([]);
   useEffect(() => {
-    if (initialPanels.includes('notifications')) document.getElementById('notifications')?.scrollIntoView({ block: 'start' });
-  }, [initialPanels]);
+    const openLinkedPanel = () => {
+      const id = window.location.hash.slice(1);
+      if (!['notifications', 'llm', 'browser-capture'].includes(id)) return;
+      setOpenPanels((current) => current.includes(id) ? current : [...current, id]);
+      document.getElementById(id)?.scrollIntoView({ block: 'start' });
+    };
+    openLinkedPanel();
+    window.addEventListener('hashchange', openLinkedPanel);
+    return () => window.removeEventListener('hashchange', openLinkedPanel);
+  }, []);
 
   const panels = useMemo<AccordionPanelDef[]>(
     () => [
@@ -87,7 +94,7 @@ export function SystemPreferences({ model, onNotify }: SystemPreferencesProps) {
         id: 'crawl',
         icon: <IconAdjustments size={PANEL_ICON_SIZE} />,
         title: '任务选项',
-        description: '章节并发数、重试次数与补抓策略，新建任务时自动沿用。',
+        description: '保存在当前浏览器。刷新后新建采集任务会沿用这些参数。',
         badge: (
           <Group gap={6} wrap="nowrap">
             <Badge size="sm" variant="light" color="gray">
@@ -232,7 +239,8 @@ export function SystemPreferences({ model, onNotify }: SystemPreferencesProps) {
         variant="separated"
         radius="lg"
         multiple
-        defaultValue={initialPanels}
+        value={openPanels}
+        onChange={setOpenPanels}
         chevronPosition="right"
         styles={{
           control: {
@@ -255,7 +263,7 @@ export function SystemPreferences({ model, onNotify }: SystemPreferencesProps) {
         }}
       >
         {panels.map((panel) => (
-          <Accordion.Item key={panel.id} value={panel.id} id={panel.id === 'notifications' ? 'notifications' : undefined} style={panel.id === 'notifications' ? { scrollMarginTop: 80 } : undefined}>
+          <Accordion.Item key={panel.id} value={panel.id} id={panel.id} style={{ scrollMarginTop: 80 }}>
             <Accordion.Control
               icon={panel.icon}
             >
