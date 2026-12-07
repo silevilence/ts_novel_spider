@@ -116,3 +116,24 @@ test('task glossary filters missing translations and protects manual edits and c
   assert.equal(f.repository.getRefinedTerm(f.a.id, pending.id)?.targetTerm, '人工更新');
   assert.equal((await f.request(path + '/terms/' + pending.id, 'PUT', { status: 'excluded', version: pending.version })).status, 409);
 });
+
+test('paragraph glossary checks use saved or draft text and leave task materials untouched', async t => {
+  const f = await fixture(t), id = f.a.id, location = { chapterId: f.chapterId, paragraphIndex: 0 };
+  for (const [sourceTerm, targetTerm, status] of [
+    ['原文甲', '甲译', 'confirmed'], ['甲', '甲名', 'confirmed'], ['文甲', null, 'confirmed'],
+    ['原文', '忽略', 'pending'], ['文', '排除', 'excluded'],
+  ] as const) f.service.createRefinedTranslationTerm(id, { sourceTerm, targetTerm, status });
+  f.service.writeRefinedTranslationSegment(id, f.chapterId, 0, { translatedText: '甲译' });
+  const before = f.service.getRefinedTranslationTask(id), terms = f.service.listRefinedTranslationTerms(id);
+  const chapter = f.service.getRefinedTranslationChapter(id, f.chapterId);
+  async function check(body: object) {
+    const { matches } = await (await f.request('/' + id + '/term-check', 'POST', body)).json();
+    return Object.fromEntries(matches.map((m: { sourceTerm: string; result: string }) => [m.sourceTerm, m.result]));
+  }
+  assert.deepEqual(await check(location), { 原文甲: 'found', 甲: 'not_found', 文甲: 'missing_translation' });
+  assert.deepEqual(await check({ ...location, draft: '甲名' }), { 原文甲: 'not_found', 甲: 'found', 文甲: 'missing_translation' });
+  assert.deepEqual(await check({ ...location, paragraphIndex: 1 }), {});
+  assert.deepEqual(f.service.getRefinedTranslationTask(id), before);
+  assert.deepEqual(f.service.listRefinedTranslationTerms(id), terms);
+  assert.deepEqual(f.service.getRefinedTranslationChapter(id, f.chapterId), chapter);
+});

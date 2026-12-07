@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { createTerm, editTerm, termBatch, segmentBatch, titleUpdate } from '../contracts/refined-external';
+import { checkTerms, createTerm, editTerm, termBatch, segmentBatch, titleUpdate } from '../contracts/refined-external';
 import { ExternalTranslationError } from '../core/refined-external';
 import { mountRefinedDeliveryRoutes } from './refined-translation';
 import express, { Router, type ErrorRequestHandler } from 'express';
@@ -54,6 +54,9 @@ export function createExternalTranslationApp(service: ControlCenterService) {
   });
   router.post('/tasks/:taskId/term-translations', (req, res) => {
     res.json(service.refinedExternal.submitTerms(req.params.taskId, termBatch.parse(req.body)));
+  });
+  router.post('/tasks/:taskId/term-check', (req, res) => {
+    res.json(service.refinedExternal.checkTerms(req.params.taskId, checkTerms.parse(req.body)));
   });
   mountRefinedDeliveryRoutes(router, service);
   const handleError: ErrorRequestHandler = (error, _req, res, next) => {

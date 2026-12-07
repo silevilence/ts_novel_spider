@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
-import { editTerm, termTranslation, termBatch, segmentBatch, segmentUpdate, titleUpdate } from '../contracts/refined-external';
+import { checkTerms, editTerm, termTranslation, termBatch, segmentBatch, segmentUpdate, titleUpdate } from '../contracts/refined-external';
 import type { SqliteNovelRepository, StoredRefinedTranslationSegmentRow, StoredRefinedTranslationTermRow } from './novel-repository';
 
 export class ExternalTranslationError extends Error {
@@ -148,6 +148,20 @@ export class ExternalTranslationService {
     }));
     if (results.some(row => row.status === 'saved')) this.notify(id, '外部工具已提交术语译名。');
     return { results };
+  }
+
+  checkTerms(id: string, input: z.infer<typeof checkTerms>) {
+    this.task(id);
+    const row = this.db.getRefinedSegment(id, input.chapterId, input.paragraphIndex);
+    if (!row) throw new ExternalTranslationError(404, '段落不存在。');
+    const translation = input.draft ?? row.translatedText ?? '';
+    const matches = this.db.listRefinedTranslationTerms(id)
+      .filter(term => term.status === 'confirmed' && row.sourceText.includes(term.sourceTerm))
+      .map(({ id: termId, sourceTerm, targetTerm }) => ({
+        termId, sourceTerm, targetTerm,
+        result: !targetTerm?.trim() ? 'missing_translation' : translation.includes(targetTerm) ? 'found' : 'not_found',
+      }));
+    return { matches };
   }
 
   completion(id: string) {
