@@ -1296,6 +1296,7 @@ export class ControlCenterService {
   }
 
   // ── 精翻工作区（独立任务与快照） ──
+  get refinedExternal() { return this.#refinedTranslation.external; }
   rotateExternalToken(taskId: string) { return this.#repository.rotateExternalToken(taskId); }
   externalTaskForToken(token: string) { return this.#repository.externalTaskForToken(token); }
   get refinedAgent() { return this.#refinedTranslation.agent; }

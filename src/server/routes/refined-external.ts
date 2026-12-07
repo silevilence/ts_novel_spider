@@ -1,4 +1,8 @@
-import express, { Router } from 'express';
+import { z } from 'zod';
+import { segmentBatch, titleUpdate } from '../contracts/refined-external';
+import { ExternalTranslationError } from '../core/refined-external';
+import { mountRefinedDeliveryRoutes } from './refined-translation';
+import express, { Router, type ErrorRequestHandler } from 'express';
 import type { ControlCenterService } from '../core/control-center';
 
 /** A separate listener exposes only the operations granted by a task token. */
@@ -23,6 +27,24 @@ export function createExternalTranslationApp(service: ControlCenterService) {
     next();
   });
   router.get('/tasks/:taskId', (req, res) => res.json(service.getRefinedTranslationTask(req.params.taskId)));
+  router.get('/tasks/:taskId/materials', (req, res) => {
+    const { chapterId, pendingOnly } = z.object({ chapterId: z.string().min(1).optional(), pendingOnly: z.enum(['true', 'false']).optional() }).parse(req.query);
+    res.json(service.refinedExternal.materials(req.params.taskId, chapterId, pendingOnly === 'true'));
+  });
+  router.post('/tasks/:taskId/segments', (req, res) => {
+    res.json(service.refinedExternal.submitSegments(req.params.taskId, segmentBatch.parse(req.body)));
+  });
+  router.put('/tasks/:taskId/titles', (req, res) => {
+    res.json(service.refinedExternal.submitTitle(req.params.taskId, titleUpdate.parse(req.body)));
+  });
+  router.get('/tasks/:taskId/completion', (req, res) => res.json(service.refinedExternal.completion(req.params.taskId)));
+  mountRefinedDeliveryRoutes(router, service);
+  const handleError: ErrorRequestHandler = (error, _req, res, next) => {
+    if (error instanceof ExternalTranslationError) res.status(error.status).json({ message: error.message });
+    else if (error instanceof z.ZodError) res.status(422).json({ message: '参数无效', issues: error.issues });
+    else next(error);
+  };
+  router.use(handleError);
   app.use('/api/refined-translations', router);
   return app;
 }

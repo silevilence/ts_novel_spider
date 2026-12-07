@@ -6,6 +6,7 @@ import { buildHyMt2Prompt, detectHyMt2PromptEcho, normalizeHyMt2Response } from 
 import { hasTranslationGlossaryEcho, hasTranslationBackgroundEcho } from './translation/nodes/translation-prompt-materials';
 import { buildGlossaryExtractionPrompt, buildGlossarySourceWindows, parseGlossaryCandidates, GLOSSARY_EXTRACTION_SOURCE_LIMIT } from './glossary-extraction';
 import crypto from 'node:crypto';
+import { ExternalTranslationService } from './refined-external';
 import { RefinedAgentRuntime } from './refined-agent';
 import { modelContextLimit, textRequestFits, splitTextForContext, batchForContext, contextOutputReserve } from './llm-context-budget';
 
@@ -123,6 +124,7 @@ export class RefinedTranslationService {
     return this.#translateText(route, `将卷标题从${task.sourceLang}翻译为${task.targetLang}，只输出译文。`, title, glossary, '', signal, task);
   }
   readonly #listeners = new Map<string, Set<(event: RefinedTranslationStreamEvent) => void>>();
+  readonly external: ExternalTranslationService;
   readonly #repository: SqliteNovelRepository;
   readonly #preferences: SystemPreferencesService;
   readonly #exportEngine: LocalExportEngine;
@@ -132,6 +134,7 @@ export class RefinedTranslationService {
 
   constructor(repository: SqliteNovelRepository, preferences: SystemPreferencesService, exportEngine: LocalExportEngine, generateText: RefinedTextGenerator = generateRefinedTranslationText, toolAgentRunner?: RefinedToolAgentRunner) {
     this.#repository = repository;
+    this.external = new ExternalTranslationService(repository, (id, message) => this.#touch(id, message));
     this.#preferences = preferences;
     this.#exportEngine = exportEngine;
     this.#generateText = generateText;
@@ -520,7 +523,7 @@ export class RefinedTranslationService {
     }
     const descriptionSource = task.sourceMetadata.description;
     const translatedDescriptionParagraphs = task.translatedMetadata.description && descriptionSource ? [{ paragraphIndex: 0, sourceText: descriptionSource, translatedText: task.translatedMetadata.description, confidence: null }] : [];
-    return this.#exportEngine.generate(snapshot, format, { mode, translatedParagraphsByChapterId, translatedNovelTitle: task.translatedMetadata.title, translatedAuthor: task.translatedMetadata.author, translatedTags: task.translatedMetadata.tags, translatedDescriptionParagraphs, translatedVolumeTitles: new Map(Object.entries(this.#repository.getRefinedAgentState(taskId)?.volumes ?? {})), translatedChapterTitles: new Map(chapters.flatMap((chapter) => chapter.translatedTitle?.trim() ? [[chapter.chapterId, chapter.translatedTitle] as const] : [])) });
+    return this.#exportEngine.generate(snapshot, format, { mode, translatedParagraphsByChapterId, translatedNovelTitle: task.translatedMetadata.title, translatedAuthor: task.translatedMetadata.author, translatedTags: task.translatedMetadata.tags, translatedDescriptionParagraphs, translatedVolumeTitles: task.executionMode === 'external' ? this.#repository.externalVolumes(taskId) : new Map(Object.entries(this.#repository.getRefinedAgentState(taskId)?.volumes ?? {})), translatedChapterTitles: new Map(chapters.flatMap((chapter) => chapter.translatedTitle?.trim() ? [[chapter.chapterId, chapter.translatedTitle] as const] : [])) });
   }
 
   subscribe(taskId: string, listener: (event: RefinedTranslationStreamEvent) => void): () => void { const listeners = this.#listeners.get(taskId) ?? new Set(); listeners.add(listener); this.#listeners.set(taskId, listeners); return () => { listeners.delete(listener); if (!listeners.size) this.#listeners.delete(taskId); }; }

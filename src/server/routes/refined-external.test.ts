@@ -55,3 +55,41 @@ test('external API creates model-free tasks and confines a renewable token to it
   f.service.rotateExternalToken(f.a.id);
   assert.equal((await f.request('')).status, 401);
 });
+
+test('HTTP resumes a partial chapter and preserves concurrent human edits and durable receipts', async t => {
+  const f = await fixture(t), path = '/' + f.a.id;
+  const read = async (query = '') => (await f.request(path + '/materials' + query)).json();
+  const initial = await read();
+  const [one, two] = initial.chapters[0].paragraphs;
+  const update = (p: typeof one, translatedText: string) => ({
+    chapterId: f.chapterId, paragraphIndex: p.paragraphIndex, version: p.version, translatedText,
+  });
+  const submit = (requestId: string, items: unknown[]) => f.request(path + '/segments', 'POST', { requestId, items });
+  const first = [update(one, '第一段译文')];
+  assert.equal((await (await submit('first', first)).json()).results[0].status, 'saved');
+  const remaining = await read('?pendingOnly=true');
+  assert.deepEqual(remaining.chapters[0].paragraphs.map((row: typeof two) => row.paragraphIndex), [1]);
+  await fetch(f.adminUrl + path + '/chapters/' + f.chapterId + '/segments/0', { method: 'PUT',
+    headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ translatedText: '人工定稿' }) });
+  const mixed = [update(one, '旧稿'), update(two, '第二段译文'), {}];
+  const results = (await (await submit('second', mixed)).json()).results;
+  assert.deepEqual(results.map((r: { status: string }) => r.status), ['conflict', 'saved', 'invalid']);
+  assert.deepEqual((await (await submit('second', mixed)).json()).results, results);
+  assert.equal((await submit('second', first)).status, 409);
+  assert.equal((await (await submit('first', first)).json()).results[0].status, 'saved');
+  const latest = await read();
+  assert.deepEqual(latest.chapters[0].paragraphs.map((r: typeof two) => r.translatedText), ['人工定稿', '第二段译文']);
+  const title = (body: object) => f.request(path + '/titles', 'PUT', body);
+  assert.equal((await title({ kind: 'metadata', version: initial.metadata.version, translation: { title: '译书', author: '作者' } })).status, 200);
+  assert.equal((await title({ kind: 'chapter', version: initial.chapters[0].version, chapterId: f.chapterId, translation: '译章' })).status, 200);
+  assert.equal((await title({ kind: 'volume', source: initial.volumes[0].source, version: initial.volumes[0].version, translation: '译卷' })).status, 200);
+  assert.equal((await (await f.request(path + '/completion')).json()).complete, true);
+  const review = await (await f.request(path + '/reviews', 'POST', { chapterId: f.chapterId, paragraphIndices: [0], suggestion: '核对人名' })).json();
+  assert.equal((await (await f.request(path + '/completion')).json()).complete, false);
+  await f.request(path + '/reviews/' + review.review.id, 'PUT', { resolution: 'resolved' });
+  assert.equal((await (await f.request(path + '/completion')).json()).complete, true);
+  const artifact = await f.request(path + '/export/txt?mode=translated');
+  assert.equal(artifact.status, 200);
+  const exported = await artifact.text();
+  for (const expected of ['人工定稿', '第二段译文', '译书', '译卷', '译章']) assert.ok(exported.includes(expected), expected);
+});

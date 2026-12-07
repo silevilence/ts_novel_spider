@@ -4501,6 +4501,32 @@ export class SqliteNovelRepository implements BrowserCaptureStore {
     this.updateRefinedTranslationMetadata(taskId, draft.getRefinedTranslationTask(taskId)!.translatedMetadata);
   }
 
+  getExternalReceipt(taskId: string, requestId: string) {
+    return this.#database.prepare('SELECT digest, result_json FROM refined_external_receipts WHERE task_id=? AND request_id=?')
+      .get(taskId, requestId) as { digest: string; result_json: string } | undefined;
+  }
+
+  saveExternalReceipt(taskId: string, requestId: string, digest: string, results: unknown[]) {
+    this.#database.prepare('INSERT INTO refined_external_receipts(task_id,request_id,digest,result_json) VALUES(?,?,?,?)')
+      .run(taskId, requestId, digest, JSON.stringify(results));
+  }
+
+  externalVolumes(taskId: string): Map<string, string> {
+    const rows = this.#database.prepare('SELECT source_title,translated_title FROM refined_external_volumes WHERE task_id=?').all(taskId) as Array<{ source_title: string; translated_title: string }>;
+    return new Map(rows.map(row => [row.source_title, row.translated_title]));
+  }
+
+  saveExternalVolume(taskId: string, source: string, translation: string) {
+    this.#database.prepare('INSERT INTO refined_external_volumes(task_id,source_title,translated_title) VALUES(?,?,?) ON CONFLICT(task_id,source_title) DO UPDATE SET translated_title=excluded.translated_title')
+      .run(taskId, source, translation);
+  }
+
+  getRefinedSegment(taskId: string, chapterId: string, index: number) {
+    const row = this.#database.prepare('SELECT * FROM refined_translation_segments WHERE task_id=? AND chapter_id=? AND paragraph_index=?')
+      .get(taskId, chapterId, index) as RefinedSegmentRow | undefined;
+    return row ? mapRefinedSegmentRow(row) : null;
+  }
+
   rotateExternalToken(taskId: string): string {
     const token = crypto.randomBytes(32).toString('base64url');
     const digest = crypto.createHash('sha256').update(token).digest('hex');
@@ -5477,6 +5503,14 @@ export class SqliteNovelRepository implements BrowserCaptureStore {
         task_name TEXT NOT NULL, novel_title TEXT NOT NULL, author TEXT NOT NULL, source_metadata_json TEXT NOT NULL DEFAULT '{}', translated_metadata_json TEXT NOT NULL DEFAULT '{}',
         source_lang TEXT NOT NULL, target_lang TEXT NOT NULL, status TEXT NOT NULL, stage TEXT NOT NULL,
         model_config_json TEXT NOT NULL, deleted_at TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS refined_external_receipts (
+        task_id TEXT NOT NULL REFERENCES refined_translation_tasks(task_id) ON DELETE CASCADE,
+        request_id TEXT NOT NULL, digest TEXT NOT NULL, result_json TEXT NOT NULL, PRIMARY KEY(task_id, request_id)
+      );
+      CREATE TABLE IF NOT EXISTS refined_external_volumes (
+        task_id TEXT NOT NULL REFERENCES refined_translation_tasks(task_id) ON DELETE CASCADE,
+        source_title TEXT NOT NULL, translated_title TEXT NOT NULL, PRIMARY KEY(task_id, source_title)
       );
       CREATE TABLE IF NOT EXISTS refined_translation_chapters (
         task_id TEXT NOT NULL, chapter_id TEXT NOT NULL, chapter_index INTEGER NOT NULL, title TEXT NOT NULL,

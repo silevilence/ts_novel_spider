@@ -116,9 +116,7 @@ export function createRefinedTranslationRouter({ service }: { service: ControlCe
       return response.json(await service.applyRefinedTranslationChapterAgentEdits(request.params.taskId, request.params.chapterId, { mode, edits }));
     } catch (error) { return response.status(422).json({ message: error instanceof Error ? error.message : '确认 Agent 修改失败。' }); }
   });
-  router.get('/tasks/:taskId/reviews', (request, response) => response.json({ reviews: service.listRefinedTranslationReviews(request.params.taskId, typeof request.query.chapterId === 'string' ? request.query.chapterId : undefined) }));
-  router.post('/tasks/:taskId/reviews', (request, response) => { try { const body = objectBody(request.body); const review = service.writeRefinedTranslationReview(request.params.taskId, { chapterId: requiredString(body, 'chapterId'), reviewRound: typeof body.reviewRound === 'number' ? Math.max(1, Math.trunc(body.reviewRound)) : 1, severity: optionalString(body.severity) ?? 'medium', paragraphIndices: Array.isArray(body.paragraphIndices) ? body.paragraphIndices.filter((value): value is number => typeof value === 'number') : [], scores: isRecord(body.scores) ? Object.fromEntries(Object.entries(body.scores).filter((entry): entry is [string, number] => typeof entry[1] === 'number')) : {}, suggestion: optionalString(body.suggestion) ?? '', replacementText: optionalString(body.replacementText) ?? null, forceChange: body.forceChange === true, resolved: false, resolution: 'open', resolutionNote: null }); response.status(201).json({ review }); } catch (error) { response.status(422).json({ message: error instanceof Error ? error.message : '审核意见无效。' }); } });
-  router.put('/tasks/:taskId/reviews/:reviewId', (request, response) => { const body = objectBody(request.body); const resolution = body.resolution === 'accepted' || body.resolution === 'partially_accepted' || body.resolution === 'rejected' || body.resolution === 'resolved' || body.resolution === 'ignored' || body.resolution === 'open' ? body.resolution : body.resolved === true ? 'accepted' : 'open'; return response.json({ ok: service.resolveRefinedTranslationReview(request.params.taskId, request.params.reviewId, resolution, optionalString(body.resolutionNote) ?? null) }); });
+  mountRefinedDeliveryRoutes(router, service);
   router.post('/tasks/:taskId/advance', (request, response) => {
     try { return respondTask(response, service.advanceRefinedTranslationTask(request.params.taskId)); }
     catch (error) { return response.status(422).json({ message: error instanceof Error ? error.message : '无法推进精翻流程。' }); }
@@ -130,6 +128,19 @@ export function createRefinedTranslationRouter({ service }: { service: ControlCe
   router.post('/tasks/:taskId/restore', (request, response) => respondTask(response, service.restoreRefinedTranslationTask(request.params.taskId)));
   router.get('/tasks/:taskId/purge-status', (request, response) => { const status = service.getRefinedTranslationPurgeStatus(request.params.taskId); return status ? response.json(status) : response.status(404).json({ message: '精翻任务不存在。' }); });
   router.delete('/tasks/:taskId/purge', (request, response) => { try { const purged = service.purgeRefinedTranslationTask(request.params.taskId); return response.status(purged ? 204 : 404).end(); } catch (error) { return response.status(422).json({ message: error instanceof Error ? error.message : '任务尚不能永久删除。' }); } });
+  return router;
+}
+
+function objectBody(value: unknown): Record<string, unknown> { return value && typeof value === 'object' ? value as Record<string, unknown> : {}; }
+function isRecord(value: unknown): value is Record<string, unknown> { return Boolean(value) && typeof value === 'object' && !Array.isArray(value); }
+function requiredString(body: Record<string, unknown>, key: string): string { const value = optionalString(body[key]); if (!value) throw new Error(`${key} 必须填写。`); return value; }
+function optionalString(value: unknown): string | undefined { return typeof value === 'string' && value.trim() ? value.trim() : undefined; }
+function respondTask(response: Response, task: unknown) { return task ? response.json({ task }) : response.status(404).json({ message: '精翻任务不存在或当前不可操作。' }); }
+
+export function mountRefinedDeliveryRoutes(router: Router, service: ControlCenterService) {
+  router.get('/tasks/:taskId/reviews', (request, response) => response.json({ reviews: service.listRefinedTranslationReviews(request.params.taskId, typeof request.query.chapterId === 'string' ? request.query.chapterId : undefined) }));
+  router.post('/tasks/:taskId/reviews', (request, response) => { try { const body = objectBody(request.body); const review = service.writeRefinedTranslationReview(request.params.taskId, { chapterId: requiredString(body, 'chapterId'), reviewRound: typeof body.reviewRound === 'number' ? Math.max(1, Math.trunc(body.reviewRound)) : 1, severity: optionalString(body.severity) ?? 'medium', paragraphIndices: Array.isArray(body.paragraphIndices) ? body.paragraphIndices.filter((value): value is number => typeof value === 'number') : [], scores: isRecord(body.scores) ? Object.fromEntries(Object.entries(body.scores).filter((entry): entry is [string, number] => typeof entry[1] === 'number')) : {}, suggestion: optionalString(body.suggestion) ?? '', replacementText: optionalString(body.replacementText) ?? null, forceChange: body.forceChange === true, resolved: false, resolution: 'open', resolutionNote: null }); response.status(201).json({ review }); } catch (error) { response.status(422).json({ message: error instanceof Error ? error.message : '审核意见无效。' }); } });
+  router.put('/tasks/:taskId/reviews/:reviewId', (request, response) => { const body = objectBody(request.body); const resolution = body.resolution === 'accepted' || body.resolution === 'partially_accepted' || body.resolution === 'rejected' || body.resolution === 'resolved' || body.resolution === 'ignored' || body.resolution === 'open' ? body.resolution : body.resolved === true ? 'accepted' : 'open'; return response.json({ ok: service.resolveRefinedTranslationReview(request.params.taskId, request.params.reviewId, resolution, optionalString(body.resolutionNote) ?? null) }); });
   router.get('/tasks/:taskId/export/:format', async (request, response) => {
     const format = request.params.format;
     const mode = typeof request.query.mode === 'string' && isLibraryExportTranslationMode(request.query.mode) ? request.query.mode : 'translated';
@@ -143,11 +154,4 @@ export function createRefinedTranslationRouter({ service }: { service: ControlCe
       return response.status(422).json({ message: error instanceof Error ? error.message : '导出失败。' });
     }
   });
-  return router;
 }
-
-function objectBody(value: unknown): Record<string, unknown> { return value && typeof value === 'object' ? value as Record<string, unknown> : {}; }
-function isRecord(value: unknown): value is Record<string, unknown> { return Boolean(value) && typeof value === 'object' && !Array.isArray(value); }
-function requiredString(body: Record<string, unknown>, key: string): string { const value = optionalString(body[key]); if (!value) throw new Error(`${key} 必须填写。`); return value; }
-function optionalString(value: unknown): string | undefined { return typeof value === 'string' && value.trim() ? value.trim() : undefined; }
-function respondTask(response: Response, task: unknown) { return task ? response.json({ task }) : response.status(404).json({ message: '精翻任务不存在或当前不可操作。' }); }

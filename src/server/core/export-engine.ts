@@ -516,6 +516,11 @@ function renderPlainTextDocument(context: ExportRenderContext): string {
   ];
 
   context.chapters.forEach((chapter, index) => {
+    const volume = chapter.volumeTitle;
+    const translatedVolume = volume && context.translatedVolumeTitles?.get(volume);
+    if (translatedVolume && translationMode !== 'original' && context.chapters[index - 1]?.volumeTitle !== volume) {
+      lines.push(localizedText(volume!, translatedVolume, translationMode), '');
+    }
     const chHeading = localizedText(formatChapterHeading(chapter), context.translatedChapterTitles?.get(chapter.id), translationMode);
     const content = resolveChapterExportContent(context, chapter);
     const paragraphs = splitParagraphs(markdownToPlainText(content)).map(normalizePlainParagraph);
