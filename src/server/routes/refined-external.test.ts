@@ -93,3 +93,26 @@ test('HTTP resumes a partial chapter and preserves concurrent human edits and du
   const exported = await artifact.text();
   for (const expected of ['人工定稿', '第二段译文', '译书', '译卷', '译章']) assert.ok(exported.includes(expected), expected);
 });
+
+test('task glossary filters missing translations and protects manual edits and confirmation status', async t => {
+  const f = await fixture(t), path = '/' + f.a.id;
+  for (const [sourceTerm, status, targetTerm] of [['待', 'pending', null], ['排', 'excluded', null], ['缺', 'confirmed', null], ['有', 'confirmed', '已有']]) {
+    const created = await f.request(path + '/terms', 'POST', { sourceTerm, status, targetTerm });
+    assert.equal(created.status, 201);
+  }
+  const other = f.service.createRefinedTranslationTerm(f.b.id, { sourceTerm: '缺', targetTerm: '独立译名' })!;
+  const { terms } = await (await f.request(path + '/terms?missingOnly=true')).json();
+  assert.deepEqual(terms.map((term: { sourceTerm: string }) => term.sourceTerm), ['缺']);
+  const all = (await (await f.request(path + '/terms')).json()).terms;
+  const pending = all.find((term: { status: string }) => term.status === 'pending');
+  f.service.updateRefinedTranslationTerm(f.a.id, pending.id, { targetTerm: '人工更新' });
+  const items = [terms[0], pending, other].map(term => ({ termId: term.id, version: term.version ?? 'unknown', targetTerm: '译名' }));
+  const result = await (await f.request(path + '/term-translations', 'POST', { items })).json();
+  assert.deepEqual(result.results.map((row: { status: string }) => row.status), ['saved', 'conflict', 'missing']);
+  assert.deepEqual((await (await f.request(path + '/terms?missingOnly=true')).json()).terms, []);
+  const saved = f.repository.getRefinedTerm(f.a.id, terms[0].id)!;
+  assert.equal(saved.targetTerm, '译名'); assert.equal(saved.status, 'confirmed');
+  assert.equal(f.repository.getRefinedTerm(f.b.id, other.id)?.targetTerm, '独立译名');
+  assert.equal(f.repository.getRefinedTerm(f.a.id, pending.id)?.targetTerm, '人工更新');
+  assert.equal((await f.request(path + '/terms/' + pending.id, 'PUT', { status: 'excluded', version: pending.version })).status, 409);
+});

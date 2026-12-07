@@ -4767,6 +4767,11 @@ export class SqliteNovelRepository implements BrowserCaptureStore {
     return result.changes ? this.getRefinedTranslationChapter(taskId, chapterId) : null;
   }
 
+  getRefinedTerm(taskId: string, termId: string) {
+    const row = this.#database.prepare('SELECT * FROM refined_translation_terms WHERE task_id=? AND term_id=?').get(taskId, termId) as RefinedTermRow | undefined;
+    return row ? mapRefinedTermRow(row) : null;
+  }
+
   listRefinedTranslationTerms(taskId: string): StoredRefinedTranslationTermRow[] {
     return this.#database.prepare('SELECT * FROM refined_translation_terms WHERE task_id = ? ORDER BY priority DESC, source_term COLLATE NOCASE').all(taskId)
       .map((row) => mapRefinedTermRow(row as RefinedTermRow));

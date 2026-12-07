@@ -12,3 +12,13 @@ export const titleUpdate = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('volume'), source: name, version: name, translation: name }),
   z.object({ kind: z.literal('chapter'), chapterId: name, version: name, translation: name }),
 ]);
+
+const termFields = z.object({
+  targetTerm: name.nullable().optional(), priority: z.number().int().min(0).max(10).optional(),
+  entityType: name.nullable().optional(), suggestion: z.string().nullable().optional(),
+  status: z.enum(['pending', 'confirmed', 'excluded']).optional(),
+});
+export const createTerm = termFields.extend({ sourceTerm: name });
+export const editTerm = termFields.extend({ version: name });
+export const termTranslation = z.object({ termId: name, version: name, targetTerm: name });
+export const termBatch = z.object({ items: z.array(z.unknown()).min(1) });

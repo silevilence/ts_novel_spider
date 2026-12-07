@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { segmentBatch, titleUpdate } from '../contracts/refined-external';
+import { createTerm, editTerm, termBatch, segmentBatch, titleUpdate } from '../contracts/refined-external';
 import { ExternalTranslationError } from '../core/refined-external';
 import { mountRefinedDeliveryRoutes } from './refined-translation';
 import express, { Router, type ErrorRequestHandler } from 'express';
@@ -38,6 +38,23 @@ export function createExternalTranslationApp(service: ControlCenterService) {
     res.json(service.refinedExternal.submitTitle(req.params.taskId, titleUpdate.parse(req.body)));
   });
   router.get('/tasks/:taskId/completion', (req, res) => res.json(service.refinedExternal.completion(req.params.taskId)));
+  router.get('/tasks/:taskId/terms', (req, res) => {
+    res.json({ terms: service.refinedExternal.terms(req.params.taskId, req.query.missingOnly === 'true') });
+  });
+  router.post('/tasks/:taskId/terms', (req, res) => {
+    const input = createTerm.parse(req.body);
+    const term = service.createRefinedTranslationTerm(req.params.taskId, {
+      sourceTerm: input.sourceTerm, targetTerm: input.targetTerm ?? null, priority: input.priority ?? 0,
+      entityType: input.entityType ?? null, status: input.status ?? 'pending', suggestion: input.suggestion ?? null,
+    });
+    res.status(201).json({ term });
+  });
+  router.put('/tasks/:taskId/terms/:termId', (req, res) => {
+    res.json({ term: service.refinedExternal.editTerm(req.params.taskId, req.params.termId, editTerm.parse(req.body)) });
+  });
+  router.post('/tasks/:taskId/term-translations', (req, res) => {
+    res.json(service.refinedExternal.submitTerms(req.params.taskId, termBatch.parse(req.body)));
+  });
   mountRefinedDeliveryRoutes(router, service);
   const handleError: ErrorRequestHandler = (error, _req, res, next) => {
     if (error instanceof ExternalTranslationError) res.status(error.status).json({ message: error.message });

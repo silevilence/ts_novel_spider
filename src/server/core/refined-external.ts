@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
-import { segmentBatch, segmentUpdate, titleUpdate } from '../contracts/refined-external';
-import type { SqliteNovelRepository, StoredRefinedTranslationSegmentRow } from './novel-repository';
+import { editTerm, termTranslation, termBatch, segmentBatch, segmentUpdate, titleUpdate } from '../contracts/refined-external';
+import type { SqliteNovelRepository, StoredRefinedTranslationSegmentRow, StoredRefinedTranslationTermRow } from './novel-repository';
 
 export class ExternalTranslationError extends Error {
   constructor(readonly status: number, message: string) { super(message); }
@@ -13,6 +13,10 @@ function version(...fields: unknown[]) {
 
 function segmentVersion(row: StoredRefinedTranslationSegmentRow) {
   return version(row.id, row.sourceText, row.translatedText, row.status, row.updatedAt);
+}
+
+function termVersion(row: StoredRefinedTranslationTermRow) {
+  return version(row.id, row.sourceTerm, row.targetTerm, row.status, row.priority, row.suggestion, row.entityType, row.updatedAt);
 }
 
 export class ExternalTranslationService {
@@ -103,6 +107,47 @@ export class ExternalTranslationService {
     });
     this.notify(id, '外部工具已提交作品信息或标题译文。');
     return { status: 'saved' };
+  }
+
+  terms(id: string, missingOnly = false) {
+    this.task(id);
+    return this.db.listRefinedTranslationTerms(id)
+      .filter(term => !missingOnly || (term.status === 'confirmed' && !term.targetTerm?.trim()))
+      .map(term => ({ ...term, version: termVersion(term) }));
+  }
+
+  editTerm(id: string, termId: string, input: z.infer<typeof editTerm>) {
+    this.task(id);
+    const term = this.db.withTranslationTransaction(() => {
+      const current = this.db.getRefinedTerm(id, termId);
+      if (!current) throw new ExternalTranslationError(404, '术语不存在。');
+      if (termVersion(current) !== input.version) throw new ExternalTranslationError(409, '术语已更新，请重新读取。');
+      return this.db.updateRefinedTranslationTerm(id, termId, {
+        ...(input.targetTerm !== undefined && { targetTerm: input.targetTerm }),
+        ...(input.status && { status: input.status }),
+        ...(input.entityType !== undefined && { entityType: input.entityType }),
+        ...(input.suggestion !== undefined && { suggestion: input.suggestion }),
+        ...(input.priority !== undefined && { priority: input.priority }),
+      })!;
+    });
+    this.notify(id, '外部工具已更新术语。');
+    return { ...term, version: termVersion(term) };
+  }
+
+  submitTerms(id: string, input: z.infer<typeof termBatch>) {
+    this.task(id);
+    const results = this.db.withTranslationTransaction(() => input.items.map((item, index) => {
+      const parsed = termTranslation.safeParse(item);
+      if (!parsed.success) return { index, status: 'invalid' };
+      const { termId, version: expected, targetTerm } = parsed.data;
+      const current = this.db.getRefinedTerm(id, termId);
+      if (!current) return { index, termId, status: 'missing' };
+      if (termVersion(current) !== expected) return { index, termId, status: 'conflict' };
+      this.db.updateRefinedTranslationTerm(id, termId, { targetTerm });
+      return { index, termId, status: 'saved' };
+    }));
+    if (results.some(row => row.status === 'saved')) this.notify(id, '外部工具已提交术语译名。');
+    return { results };
   }
 
   completion(id: string) {
