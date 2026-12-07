@@ -1,5 +1,6 @@
 import path from 'node:path';
 
+import { createExternalTranslationApp } from './routes/refined-external';
 import { createServerApp } from './app';
 import { ControlCenterService } from './core/control-center';
 import { attachBrowserCaptureWebSocket } from './browser-capture-websocket';
@@ -30,7 +31,13 @@ export function startServer(env: NodeJS.ProcessEnv = process.env) {
     console.log(`Server listening on http://${host}:${port}`);
   });
   attachBrowserCaptureWebSocket(server, controlCenter.getBrowserCaptureService());
-  server.on('close', () => controlCenter.close());
+  const external = env.REFINED_EXTERNAL_PORT
+    ? createExternalTranslationApp(controlCenter).listen(Number(env.REFINED_EXTERNAL_PORT), env.REFINED_EXTERNAL_HOST?.trim() || '127.0.0.1')
+    : undefined;
+  server.on('close', () => {
+    if (external) external.close(() => controlCenter.close());
+    else controlCenter.close();
+  });
   return server;
 }
 

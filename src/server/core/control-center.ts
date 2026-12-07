@@ -1296,11 +1296,13 @@ export class ControlCenterService {
   }
 
   // ── 精翻工作区（独立任务与快照） ──
+  rotateExternalToken(taskId: string) { return this.#repository.rotateExternalToken(taskId); }
+  externalTaskForToken(token: string) { return this.#repository.externalTaskForToken(token); }
   get refinedAgent() { return this.#refinedTranslation.agent; }
   createRefinedTranslationTask(sourceId: string, novelId: string, input: Parameters<RefinedTranslationService['createTask']>[2]) {
     return this.#refinedTranslation.createTask(sourceId, novelId, input);
   }
-  listRefinedTranslationTasks(recycleBin = false) { return this.#refinedTranslation.listTasks(recycleBin); }
+  listRefinedTranslationTasks(recycleBin = false, allowedTaskId?: string) { return this.#refinedTranslation.listTasks(recycleBin, allowedTaskId); }
   syncRefinedTranslationSource(taskId: string, input: Parameters<RefinedTranslationService['syncSource']>[1]) { return this.#refinedTranslation.syncSource(taskId, input); }
   updateRefinedTranslationTaskConfiguration(taskId: string, input: Parameters<RefinedTranslationService['updateTaskConfiguration']>[1]) { return this.#refinedTranslation.updateTaskConfiguration(taskId, input); }
   getRefinedTranslationTask(taskId: string) { return this.#refinedTranslation.getTaskDetail(taskId); }

@@ -46,6 +46,7 @@ import {
   fetchRefinedTasks,
   fetchRefinedTerms,
   refinedTaskAction,
+  rotateExternalToken,
   resolveRefinedReview,
   retryRefinedFailedSegments,
   suggestRefinedTranslationGlossaryRevision,
@@ -127,7 +128,7 @@ function WorkspaceView({ position, onNavigate, onNotify, taskQuery, setTaskQuery
   const [reviews, setReviews] = useState<Review[]>([]);
   const [createOpen, setCreateOpen] = useState(false);
   const [creating, setCreating] = useState(false);
-  const [executionMode, setExecutionMode] = useState<'workflow' | 'agent'>('workflow');
+  const [executionMode, setExecutionMode] = useState<'workflow' | 'agent' | 'external'>('workflow');
   const [agentConfig, setAgentConfig] = useState<AgentConfig>({ initialCommand: '完成本任务的文学翻译、术语整理、审核修订与导出。保留叙事风格，遇到歧义或需确认的术语时等待我处理。', controller: { providerId: '', modelId: '' }, chapterIds: [], permissions: agentOperations.filter((operation) => operation !== 'confirm_terms'), skills: structuredClone(defaultAgentSkills), budget: { maxCalls: 300, maxMinutes: 120, maxRevisions: 30, maxNoProgress: 5 } });
   const [syncOpen, setSyncOpen] = useState(false);
   const [syncing, setSyncing] = useState(false);
@@ -296,6 +297,7 @@ function WorkspaceView({ position, onNavigate, onNotify, taskQuery, setTaskQuery
     </Paper>}
     {detail ?  <Stack gap="sm">
       <Group justify="space-between"><Button variant="subtle" leftSection={<IconArrowRight size={15} style={{ transform: 'rotate(180deg)' }} />} onClick={() => openList(recycleBin)}>返回任务列表</Button><Text size="sm" fw={600}>{detail.task.name}</Text></Group>
+      {detail.task.executionMode === 'external' && !detail.task.deletedAt && <ExternalAccess key={detail.task.id} taskId={detail.task.id} />}
       {!detail.task.deletedAt && <Group justify="flex-end"><Button variant="light" disabled={detail.task.status === 'running' || !detail.task.sourceId || !detail.task.novelId} onClick={() => {
         void fetchRefinedTasks().then((result) => { setReuseTasks(result.tasks); setReuseTaskId(null); setSyncOpen(true); }).catch((error: unknown) => onNotify({ tone: 'error', title: '无法加载同步配置', message: error instanceof Error ? error.message : '请稍后重试。' }));
       }}>同步原文</Button></Group>}
@@ -388,7 +390,7 @@ function WorkspaceView({ position, onNavigate, onNotify, taskQuery, setTaskQuery
     </Stack>}
     <Modal opened={createOpen} onClose={() => setCreateOpen(false)} title="从已抓取小说创建精翻任务" centered size="lg">
       <Stack>
-        <Stack gap="xs"><Text size="sm" fw={500}>执行方式</Text><SegmentedControl aria-label="执行方式" value={executionMode} onChange={(value) => setExecutionMode(value as 'workflow' | 'agent')} data={[{ value: 'workflow', label: '固定流程' }, { value: 'agent', label: 'Agent 自主执行' }]} /><Text size="sm" c="dimmed">{executionMode === 'workflow' ? '按术语、初翻、审核与修订的既定阶段推进。' : '主控根据目标自主选择工具。创建后先查看配置，再手动启动。'}</Text></Stack>
+        <Stack gap="xs"><Text size="sm" fw={500}>执行方式</Text><SegmentedControl aria-label="执行方式" value={executionMode} onChange={(value) => setExecutionMode(value as 'workflow' | 'agent' | 'external')} data={[{ value: 'workflow', label: '固定流程' }, { value: 'agent', label: 'Agent 自主执行' }, { value: 'external', label: '外部执行' }]} /><Text size="sm" c="dimmed">{executionMode === 'workflow' ? '按术语、初翻、审核与修订的既定阶段推进。' : executionMode === 'external' ? '使用自己的翻译工具，通过任务令牌读取原文、提交译文。' : '主控根据目标自主选择工具。创建后先查看配置，再手动启动。'}</Text></Stack>
         <Select label="翻译源" data={novelOptions} value={newSource} onChange={(value) => { setNewSource(value ?? ''); setReuseTaskId(null); }} searchable />
         <TextInput label="任务名称（可留空）" value={newName} onChange={(event) => setNewName(event.currentTarget.value)} placeholder="默认：小说名 精翻任务 日期" />
         <SimpleGrid cols={{ base: 1, sm: 2 }}><TextInput label="源语言（留空继承偏好）" value={newSourceLang} onChange={(event) => setNewSourceLang(event.currentTarget.value)} placeholder="ja" /><TextInput label="目标语言（留空继承偏好）" value={newTargetLang} onChange={(event) => setNewTargetLang(event.currentTarget.value)} placeholder="zh-CN" /></SimpleGrid>
@@ -396,10 +398,10 @@ function WorkspaceView({ position, onNavigate, onNotify, taskQuery, setTaskQuery
           setReuseTaskId(value); const donor = reuseTasks.find((task) => task.id === value); if (donor) { setNewSourceLang(donor.sourceLang); setNewTargetLang(donor.targetLang); }
         }} />
         {executionMode === 'agent' ? <Stack><RefinedAgentConfigFields value={agentConfig} onChange={setAgentConfig} models={modelOptions} /><Button variant="subtle" onClick={() => void saveRefinedAgentSkills(agentConfig.skills).then(({ skills }) => { setAgentConfig((current) => ({ ...current, skills })); onNotify({ tone: 'success', title: '默认技能已更新', message: '仅用于之后创建的任务，已有任务继续使用自己的快照。' }); }).catch((error: unknown) => onNotify({ tone: 'error', title: '保存失败', message: error instanceof Error ? error.message : '请检查技能配置。' }))}>将这些技能保存为新任务默认值</Button></Stack> : null}
-        <Text size="xs" c="dimmed">未选择时自动继承全局翻译模型。可分别覆盖任务内各自动步骤。</Text>
+        {executionMode !== 'external' && <><Text size="xs" c="dimmed">未选择时自动继承全局翻译模型。可分别覆盖任务内各自动步骤。</Text>
         <SimpleGrid cols={{ base: 1, sm: 2 }}><TextInput label="同一段最多自动修订次数" value={newRevisionLimit} onChange={(event) => setNewRevisionLimit(event.currentTarget.value)} /><TextInput label="章节最大审核轮次" value={newReviewRounds} onChange={(event) => setNewReviewRounds(event.currentTarget.value)} /></SimpleGrid>
         {revisionLimitsError(Number(newRevisionLimit), Number(newReviewRounds)) ? <Text c="red" size="sm">{revisionLimitsError(Number(newRevisionLimit), Number(newReviewRounds))}</Text> : null}
-        <SimpleGrid cols={{ base: 1, sm: 2 }}>{([['termExtractionModel', '术语提取'], ['termTranslationModel', '术语翻译'], ['omissionModel', '遗漏判定'], ['reviewModel', '审核校对']] as const).map(([key, label]) => <Stack key={key} gap={4}><Select label={label} data={modelOptions.filter((option) => !option.translationOnly)} clearable value={modelKeys[key] ?? null} onChange={(value) => setModelKeys((current) => ({ ...current, [key]: value ?? '' }))} /><Checkbox size="xs" label="启用模型思考" checked={modelThinking[key] ?? false} disabled={!modelKeys[key]} onChange={(event) => { const enabled = event.currentTarget.checked; setModelThinking((current) => ({ ...current, [key]: enabled })); }} /></Stack>)}</SimpleGrid><Stack gap={4}><MultiSelect label="正文初翻模型池" description="按段落轮转分配，配合任务并发数执行。" data={modelOptions} value={translationModelKeys} onChange={setTranslationModelKeys} clearable /><Checkbox size="xs" label="普通初翻模型启用思考（专用翻译模型始终关闭）" checked={translationThinking} disabled={!translationModelKeys.some((key) => !modelOptions.find((option) => option.value === key)?.translationOnly)} onChange={(event) => setTranslationThinking(event.currentTarget.checked)} /></Stack><Text size="xs" c="dimmed">仅在所选模型支持原生思考时开启；翻译、审核等步骤可分别设置。</Text>
+        <SimpleGrid cols={{ base: 1, sm: 2 }}>{([['termExtractionModel', '术语提取'], ['termTranslationModel', '术语翻译'], ['omissionModel', '遗漏判定'], ['reviewModel', '审核校对']] as const).map(([key, label]) => <Stack key={key} gap={4}><Select label={label} data={modelOptions.filter((option) => !option.translationOnly)} clearable value={modelKeys[key] ?? null} onChange={(value) => setModelKeys((current) => ({ ...current, [key]: value ?? '' }))} /><Checkbox size="xs" label="启用模型思考" checked={modelThinking[key] ?? false} disabled={!modelKeys[key]} onChange={(event) => { const enabled = event.currentTarget.checked; setModelThinking((current) => ({ ...current, [key]: enabled })); }} /></Stack>)}</SimpleGrid><Stack gap={4}><MultiSelect label="正文初翻模型池" description="按段落轮转分配，配合任务并发数执行。" data={modelOptions} value={translationModelKeys} onChange={setTranslationModelKeys} clearable /><Checkbox size="xs" label="普通初翻模型启用思考（专用翻译模型始终关闭）" checked={translationThinking} disabled={!translationModelKeys.some((key) => !modelOptions.find((option) => option.value === key)?.translationOnly)} onChange={(event) => setTranslationThinking(event.currentTarget.checked)} /></Stack><Text size="xs" c="dimmed">仅在所选模型支持原生思考时开启；翻译、审核等步骤可分别设置。</Text></>}
         <Button loading={creating} disabled={!newSource || creating || (executionMode === 'agent' && !agentConfigSchema.safeParse(agentConfig).success)} onClick={() => {
           const [sourceId, novelId] = newSource.split('\u0000');
           if (!sourceId || !novelId) return;
@@ -409,13 +411,13 @@ function WorkspaceView({ position, onNavigate, onNotify, taskQuery, setTaskQuery
           };
           const translationModels = translationModelKeys.flatMap((key) => { const [providerId, modelId] = key.split('\u0000'); return providerId && modelId ? [{ providerId, modelId, ...(translationThinking && !modelOptions.find((option) => option.value === key)?.translationOnly ? { thinkingEnabled: true } : {}) }] : []; });
           const limitsError = revisionLimitsError(Number(newRevisionLimit), Number(newReviewRounds));
-          if (limitsError) { onNotify({ tone: 'error', title: '配置无效', message: limitsError }); return; }
+          if (executionMode !== 'external' && limitsError) { onNotify({ tone: 'error', title: '配置无效', message: limitsError }); return; }
           setCreating(true);
-          void createRefinedTask({ executionMode, ...(executionMode === 'agent' ? { agentConfig } : {}), sourceId, novelId, ...(reuseTaskId ? { reuseTaskId } : {}), ...(newName.trim() ? { name: newName.trim() } : {}), ...(newSourceLang.trim() ? { sourceLang: newSourceLang.trim() } : {}), ...(newTargetLang.trim() ? { targetLang: newTargetLang.trim() } : {}), modelConfig: { maxParagraphRevisions: Number(newRevisionLimit), maxReviewRounds: Number(newReviewRounds), termExtractionModel: route('termExtractionModel'), termTranslationModel: route('termTranslationModel'), translationModels, omissionModel: route('omissionModel'), reviewModel: route('reviewModel') } }).then(({ task }) => {
+          void createRefinedTask({ executionMode, ...(executionMode === 'agent' ? { agentConfig } : {}), sourceId, novelId, ...(reuseTaskId ? { reuseTaskId } : {}), ...(newName.trim() ? { name: newName.trim() } : {}), ...(newSourceLang.trim() ? { sourceLang: newSourceLang.trim() } : {}), ...(newTargetLang.trim() ? { targetLang: newTargetLang.trim() } : {}), ...(executionMode === 'external' ? {} : { modelConfig: { maxParagraphRevisions: Number(newRevisionLimit), maxReviewRounds: Number(newReviewRounds), termExtractionModel: route('termExtractionModel'), termTranslationModel: route('termTranslationModel'), translationModels, omissionModel: route('omissionModel'), reviewModel: route('reviewModel') } }) }).then(({ task }) => {
             setCreateOpen(false); setNewName(''); setNewSourceLang(''); setNewTargetLang(''); setModelKeys({}); setModelThinking({}); setTranslationModelKeys([]); setTranslationThinking(false); openTask(task.id);
             onNotify({ tone: 'success', title: '精翻任务已创建', message: '已将正文和术语候选快照到独立任务。' });
           }).catch((error: unknown) => onNotify({ tone: 'error', title: '创建失败', message: error instanceof Error ? error.message : '请稍后再试。' })).finally(() => setCreating(false));
-        }}>{executionMode === 'agent' ? '创建并查看执行配置' : '创建并进入术语确认'}</Button>
+        }}>{executionMode === 'agent' ? '创建并查看执行配置' : executionMode === 'external' ? '创建外部任务' : '创建并进入术语确认'}</Button>
       </Stack>
     </Modal>
     <Modal opened={syncOpen} onClose={() => { if (!syncing) setSyncOpen(false); }} title="同步任务原文" centered>
@@ -439,10 +441,28 @@ function WorkspaceView({ position, onNavigate, onNotify, taskQuery, setTaskQuery
 
 function TaskCard({ task, selected, recycleBin, purgeStatus, onClick }: { task: RefinedTask; selected: boolean; recycleBin: boolean; purgeStatus?: PurgeStatus; onClick: () => void }) {
   return <Paper p="md" radius="md" role="button" tabIndex={0} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); onClick(); } }} onClick={onClick} style={{ cursor: 'pointer', border: selected ? '1px solid #ffd166' : '1px solid rgba(168,133,96,.18)', background: 'rgba(31,21,16,.72)' }}>
-    <Group justify="space-between" wrap="wrap" align="flex-start"><Text fw={700} lineClamp={2} title={task.name} style={{ minWidth: 0, flex: '1 1 180px' }}>{task.name}</Text><Badge style={{ flexShrink: 0, whiteSpace: 'nowrap' }} color={task.deletedAt ? 'red' : task.status === 'completed' ? 'green' : task.status === 'needs_attention' ? 'orange' : 'yellow'}>{task.deletedAt ? '回收站' : task.status === 'completed' ? '已完成' : task.status === 'needs_attention' ? '需人工介入' : task.executionMode === 'agent' ? (task.status === 'running' ? '自主处理中' : 'Agent 未运行') : STAGE_LABEL[task.stage]}</Badge></Group>
+    <Group justify="space-between" wrap="wrap" align="flex-start"><Text fw={700} lineClamp={2} title={task.name} style={{ minWidth: 0, flex: '1 1 180px' }}>{task.name}</Text><Badge style={{ flexShrink: 0, whiteSpace: 'nowrap' }} color={task.deletedAt ? 'red' : task.status === 'completed' ? 'green' : task.status === 'needs_attention' ? 'orange' : 'yellow'}>{task.deletedAt ? '回收站' : task.status === 'completed' ? '已完成' : task.status === 'needs_attention' ? '需人工介入' : task.executionMode === 'agent' ? (task.status === 'running' ? '自主处理中' : 'Agent 未运行') : task.executionMode === 'external' ? '外部执行' : STAGE_LABEL[task.stage]}</Badge></Group>
     <Text size="xs" c="dimmed" mt={5}>{task.novelTitle}</Text>
     {task.progress ? <><Progress mt="xs" size="xs" value={task.progress.total ? task.progress.completed / task.progress.total * 100 : 0} color={task.progress.failed ? 'orange' : 'brand'} /><Text size="xs" c="dimmed" mt={3}>进度 {task.progress.completed}/{task.progress.total} 段{task.progress.failed ? ` · 失败 ${task.progress.failed}` : ''}</Text></> : null}
     {recycleBin && purgeStatus ? <Text size="xs" c={purgeStatus.canPurge ? 'red.3' : 'yellow.3'} mt={4}>标记于 {purgeStatus.deletedAt ? new Date(purgeStatus.deletedAt).toLocaleDateString() : '—'} · {purgeStatus.canPurge ? '已可永久删除' : `${purgeStatus.remainingDays} 天后可永久删除`}</Text> : null}
     <Text size="xs" c="dimmed" mt={4}>更新于 {new Date(task.updatedAt).toLocaleString()}</Text>
   </Paper>;
+}
+
+function ExternalAccess({ taskId }: { taskId: string }) {
+  const [token, setToken] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  return <Paper p="md"><Stack gap="xs">
+    <Text fw={600}>外部工具授权</Text><Text size="sm">任务 ID · {taskId}</Text>
+    <Text size="sm">为此任务生成访问令牌。重新生成后，旧令牌立即失效。</Text>
+    <Button variant="light" loading={busy} onClick={async () => {
+      setBusy(true); setError('');
+      try { setToken((await rotateExternalToken(taskId)).token); }
+      catch (cause) { setError(cause instanceof Error ? cause.message : '生成令牌失败'); }
+      finally { setBusy(false); }
+    }}>生成或更换任务令牌</Button>
+    {token && <TextInput label="任务令牌（仅本次显示）" readOnly value={token} onFocus={event => event.currentTarget.select()} />}
+    {error && <Text role="alert">{error}</Text>}
+  </Stack></Paper>;
 }

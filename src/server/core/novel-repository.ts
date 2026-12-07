@@ -692,7 +692,7 @@ export interface RefinedTranslationModelConfig {
 }
 
 export interface StoredRefinedTranslationTaskRow {
-  executionMode: 'workflow' | 'agent';
+  executionMode: 'workflow' | 'agent' | 'external';
   id: string; sourceId: string | null; novelId: string | null; name: string; novelTitle: string; author: string;
   /** Independent source snapshot, refreshed only by explicit source synchronization. */
   sourceMetadata: { title: string; author: string; description: string; tags: string[]; infoPageUrl: string };
@@ -4501,7 +4501,22 @@ export class SqliteNovelRepository implements BrowserCaptureStore {
     this.updateRefinedTranslationMetadata(taskId, draft.getRefinedTranslationTask(taskId)!.translatedMetadata);
   }
 
+  rotateExternalToken(taskId: string): string {
+    const token = crypto.randomBytes(32).toString('base64url');
+    const digest = crypto.createHash('sha256').update(token).digest('hex');
+    const changed = this.#database.prepare("UPDATE refined_translation_tasks SET external_token_hash=? WHERE task_id=? AND execution_mode='external' AND deleted_at IS NULL").run(digest, taskId);
+    if (!changed.changes) throw new Error('请选择有效的外部执行任务。');
+    return token;
+  }
+
+  externalTaskForToken(token: string): string | undefined {
+    const digest = crypto.createHash('sha256').update(token).digest('hex');
+    const row = this.#database.prepare("SELECT task_id FROM refined_translation_tasks WHERE external_token_hash=? AND execution_mode='external' AND deleted_at IS NULL").get(digest) as { task_id: string } | undefined;
+    return row?.task_id;
+  }
+
   createRefinedTranslationTask(input: {
+    executionMode?: 'external' | 'workflow';
     id: string; sourceId: string; novelId: string; name: string; novelTitle: string; author: string;
     sourceMetadata?: StoredRefinedTranslationTaskRow['sourceMetadata'];
     reuseTaskId?: string;
@@ -4511,8 +4526,8 @@ export class SqliteNovelRepository implements BrowserCaptureStore {
   }): StoredRefinedTranslationTaskRow {
     const now = new Date().toISOString();
     const insertTask = this.#database.prepare(`INSERT INTO refined_translation_tasks
-      (task_id, source_id, novel_id, task_name, novel_title, author, source_metadata_json, translated_metadata_json, source_lang, target_lang, status, stage, model_config_json, created_at, updated_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, '{}', ?, ?, 'paused', 'glossary_setup', ?, ?, ?)`);
+      (task_id, source_id, novel_id, task_name, novel_title, author, source_metadata_json, translated_metadata_json, source_lang, target_lang, status, stage, model_config_json, created_at, updated_at, execution_mode)
+      VALUES (?, ?, ?, ?, ?, ?, ?, '{}', ?, ?, 'paused', 'glossary_setup', ?, ?, ?, ?)`);
     const insertChapter = this.#database.prepare(`INSERT INTO refined_translation_chapters
       (task_id, chapter_id, chapter_index, title, volume_title, source_content, status, review_round, updated_at)
       VALUES (?, ?, ?, ?, ?, ?, 'pending', 0, ?)`);
@@ -4523,7 +4538,7 @@ export class SqliteNovelRepository implements BrowserCaptureStore {
       (term_id, task_id, source_term, target_term, entity_type, priority, suggestion, status, updated_at)
       VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?)`);
     this.#database.transaction(() => {
-      insertTask.run(input.id, input.sourceId, input.novelId, input.name, input.novelTitle, input.author, JSON.stringify(input.sourceMetadata ?? { title: input.novelTitle, author: input.author, description: '', tags: [], infoPageUrl: '' }), input.sourceLang, input.targetLang, JSON.stringify(input.modelConfig), now, now);
+      insertTask.run(input.id, input.sourceId, input.novelId, input.name, input.novelTitle, input.author, JSON.stringify(input.sourceMetadata ?? { title: input.novelTitle, author: input.author, description: '', tags: [], infoPageUrl: '' }), input.sourceLang, input.targetLang, JSON.stringify(input.modelConfig), now, now, input.executionMode ?? 'workflow');
       for (const chapter of input.chapters) {
         insertChapter.run(input.id, chapter.id, chapter.index, chapter.title, chapter.volumeTitle, chapter.content, now);
         chapter.paragraphs.forEach((sourceText, paragraphIndex) => insertSegment.run(crypto.randomUUID(), input.id, chapter.id, paragraphIndex, sourceText, now));
@@ -5515,6 +5530,7 @@ export class SqliteNovelRepository implements BrowserCaptureStore {
     `);
     this.#database.exec(`CREATE TABLE IF NOT EXISTS refined_agent_sessions (task_id TEXT PRIMARY KEY, state_json TEXT NOT NULL, FOREIGN KEY(task_id) REFERENCES refined_translation_tasks(task_id) ON DELETE CASCADE)`);
     this.#database.exec(`CREATE TABLE IF NOT EXISTS refined_agent_defaults (setting_key TEXT PRIMARY KEY, value_json TEXT NOT NULL)`);
+    this.ensureColumnExists('refined_translation_tasks', 'external_token_hash', 'TEXT');
     this.ensureColumnExists('refined_translation_tasks', 'execution_mode', "TEXT NOT NULL DEFAULT 'workflow'");
     this.ensureColumnExists('refined_translation_tasks', 'source_metadata_json', "TEXT NOT NULL DEFAULT '{}'");
     this.ensureColumnExists('refined_translation_chapters', 'has_reused_translation', 'INTEGER NOT NULL DEFAULT 0');
@@ -5969,7 +5985,7 @@ function areTagsEquivalent(left: string[], right: string[]): boolean {
   return JSON.stringify(normalize(left)) === JSON.stringify(normalize(right));
 }
 
-interface RefinedTaskRow { execution_mode: 'workflow' | 'agent'; task_id: string; source_id: string | null; novel_id: string | null; task_name: string; novel_title: string; author: string; source_metadata_json: string | null; translated_metadata_json: string | null; source_lang: string; target_lang: string; status: RefinedTranslationTaskStatus; stage: RefinedTranslationStage; model_config_json: string; deleted_at: string | null; created_at: string; updated_at: string; }
+interface RefinedTaskRow { execution_mode: StoredRefinedTranslationTaskRow['executionMode']; task_id: string; source_id: string | null; novel_id: string | null; task_name: string; novel_title: string; author: string; source_metadata_json: string | null; translated_metadata_json: string | null; source_lang: string; target_lang: string; status: RefinedTranslationTaskStatus; stage: RefinedTranslationStage; model_config_json: string; deleted_at: string | null; created_at: string; updated_at: string; }
 interface RefinedChapterRow { task_id: string; chapter_id: string; chapter_index: number; title: string; volume_title: string | null; source_content: string; translated_title: string | null; status: RefinedTranslationChapterStatus; review_round: number; review_score: number | null; updated_at: string; }
 function novelPurgeStatus(deletedAt: string | null) {
   const dayMs = 86400000;

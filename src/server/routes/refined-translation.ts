@@ -34,12 +34,19 @@ export function createRefinedTranslationRouter({ service }: { service: ControlCe
     } catch (error) { return response.status(422).json({ message: error instanceof Error ? error.message : 'Agent 操作失败。' }); }
   });
 
-  router.get('/tasks', (request, response) => response.json({ tasks: service.listRefinedTranslationTasks(request.query.recycleBin === 'true') }));
+  router.get('/tasks', (request, response) => {
+    const tasks = service.listRefinedTranslationTasks(request.query.recycleBin === 'true');
+    response.json({ tasks: tasks.filter(task => !request.query.executionMode || task.executionMode === request.query.executionMode) });
+  });
+  router.post('/tasks/:taskId/external-token', (request, response) => {
+    try { return response.set('Cache-Control', 'no-store').json({ token: service.rotateExternalToken(request.params.taskId) }); }
+    catch { return response.status(422).json({ message: '请选择有效的外部执行任务。' }); }
+  });
   router.post('/tasks', (request, response) => {
     try {
       const body = objectBody(request.body); const sourceId = requiredString(body, 'sourceId'); const novelId = requiredString(body, 'novelId');
-      if (body.executionMode !== undefined && body.executionMode !== 'workflow' && body.executionMode !== 'agent') throw new Error('执行模式无效。');
-      const task = service.createRefinedTranslationTask(sourceId, novelId, { ...(body.executionMode === 'agent' ? { executionMode: 'agent', agentConfig: body.agentConfig } : {}), ...(optionalString(body.reuseTaskId) ? { reuseTaskId: optionalString(body.reuseTaskId)! } : {}), ...(optionalString(body.name) ? { name: optionalString(body.name) } : {}), ...(optionalString(body.sourceLang) ? { sourceLang: optionalString(body.sourceLang) } : {}), ...(optionalString(body.targetLang) ? { targetLang: optionalString(body.targetLang) } : {}), ...(isRecord(body.modelConfig) ? { modelConfig: body.modelConfig } : {}) });
+      if (body.executionMode !== undefined && body.executionMode !== 'workflow' && body.executionMode !== 'agent' && body.executionMode !== 'external') throw new Error('执行模式无效。');
+      const task = service.createRefinedTranslationTask(sourceId, novelId, { ...(body.executionMode === 'agent' ? { executionMode: 'agent', agentConfig: body.agentConfig } : body.executionMode === 'external' ? { executionMode: 'external' } : {}), ...(optionalString(body.reuseTaskId) ? { reuseTaskId: optionalString(body.reuseTaskId)! } : {}), ...(optionalString(body.name) ? { name: optionalString(body.name) } : {}), ...(optionalString(body.sourceLang) ? { sourceLang: optionalString(body.sourceLang) } : {}), ...(optionalString(body.targetLang) ? { targetLang: optionalString(body.targetLang) } : {}), ...(isRecord(body.modelConfig) ? { modelConfig: body.modelConfig } : {}) });
       response.status(201).json({ task });
     } catch (error) { response.status(422).json({ message: error instanceof Error ? error.message : '创建精翻任务失败。' }); }
   });

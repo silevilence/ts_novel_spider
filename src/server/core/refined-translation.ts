@@ -146,7 +146,7 @@ export class RefinedTranslationService {
     this.agent.recover();
     const resumedTaskIds = new Set<string>();
     for (const task of this.#repository.listResumableRefinedTranslationTasks()) {
-      if (task.executionMode === 'agent') continue;
+      if (task.executionMode !== 'workflow') continue;
       resumedTaskIds.add(task.id);
       this.#log(task.id, 'info', '服务重启后从最近 checkpoint 恢复任务。');
       void this.#run(task.id);
@@ -155,15 +155,15 @@ export class RefinedTranslationService {
     // had later chapters to process. Repair that persisted mismatch on startup so the
     // user is not asked to intervene before the automatic pass reaches the final chapter.
     for (const task of this.#repository.listRefinedTranslationTasks()) {
-      if (task.executionMode === 'agent') continue;
+      if (task.executionMode !== 'workflow') continue;
       if (resumedTaskIds.has(task.id) || task.status !== 'needs_attention' || task.stage === 'completed') continue;
       this.#resumeRemainingAutomaticWork(task.id, '服务重启时检测到旧状态错配');
     }
   }
 
-  createTask(sourceId: string, novelId: string, input: { executionMode?: 'workflow' | 'agent'; agentConfig?: unknown; name?: string | undefined; sourceLang?: string | undefined; targetLang?: string | undefined; reuseTaskId?: string; modelConfig?: Partial<RefinedTranslationModelConfig> | undefined }): StoredRefinedTranslationTaskRow {
+  createTask(sourceId: string, novelId: string, input: { executionMode?: StoredRefinedTranslationTaskRow['executionMode']; agentConfig?: unknown; name?: string | undefined; sourceLang?: string | undefined; targetLang?: string | undefined; reuseTaskId?: string; modelConfig?: Partial<RefinedTranslationModelConfig> | undefined }): StoredRefinedTranslationTaskRow {
     const agentConfig = input.executionMode === 'agent' ? this.agent.validate(input.agentConfig) : null;
-    if (input.executionMode && !['workflow', 'agent'].includes(input.executionMode)) throw new Error('执行模式无效。');
+    if (input.executionMode && !['workflow', 'agent', 'external'].includes(input.executionMode)) throw new Error('执行模式无效。');
     const snapshot = this.#repository.getSnapshot(sourceId, novelId);
     if (!snapshot) throw new Error(`Library novel ${sourceId}/${novelId} was not found.`);
     const chapters = snapshot.chapters.filter((chapter) => chapter.status === 'downloaded' && chapter.content?.trim()).map((chapter) => ({ id: chapter.id, index: chapter.index, title: chapter.title, volumeTitle: chapter.volumeTitle ?? null, content: chapter.content!, paragraphs: splitChapterParagraphs(chapter.content!) }));
@@ -174,14 +174,14 @@ export class RefinedTranslationService {
       translationModels: preferences.translationModels.flatMap((route) => { const item = toRoute(route); return item ? [item] : []; }),
       omissionModel: null, reviewModel: null, concurrency: preferences.translationConcurrency, maxReviewRounds: DEFAULT_MAX_REVIEW_ROUNDS, ...input.modelConfig,
     };
-    Object.assign(modelConfig, validateRefinedModelRoles(this.#preferences, modelConfig));
+    if (input.executionMode !== 'external') Object.assign(modelConfig, validateRefinedModelRoles(this.#preferences, modelConfig));
     const termMap = new Map<string, { sourceTerm: string; targetTerm: string | null; entityType: string | null; priority: number; suggestion: string | null }>();
     for (const term of this.#repository.listTranslationTerms(sourceId, novelId, 'confirmed')) termMap.set(term.sourceTerm, { sourceTerm: term.sourceTerm, targetTerm: term.targetTerm, entityType: term.entityType, priority: term.priority, suggestion: null });
     for (const entity of this.#repository.listKnowledgeGraphEntities(sourceId, novelId)) if (!termMap.has(entity.name)) termMap.set(entity.name, { sourceTerm: entity.name, targetTerm: null, entityType: entity.entityType, priority: Math.round(entity.prominence * GRAPH_ENTITY_PRIORITY_SCALE), suggestion: '来自知识图谱实体，建议人工确认。' });
     const today = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'short' }).format(new Date());
     if (agentConfig?.chapterIds.some((id) => !chapters.some((chapter) => chapter.id === id))) throw new Error('章节范围不属于当前小说。');
     const task = this.#repository.refinedAgentTransaction(() => {
-    const created = this.#repository.createRefinedTranslationTask({ id: crypto.randomUUID(), sourceId, novelId, name: input.name?.trim() || `${snapshot.metadata.title} 精翻任务 ${today}`, novelTitle: snapshot.metadata.title, author: snapshot.metadata.author, sourceMetadata: { title: snapshot.metadata.title, author: snapshot.metadata.author, description: snapshot.metadata.description, tags: [...snapshot.metadata.tags], infoPageUrl: snapshot.metadata.infoPageUrl }, sourceLang: input.sourceLang ?? preferences.sourceLang, targetLang: input.targetLang ?? preferences.targetLang, modelConfig, chapters, terms: [...termMap.values()], ...(input.reuseTaskId ? { reuseTaskId: input.reuseTaskId } : {}) });
+    const created = this.#repository.createRefinedTranslationTask({ executionMode: input.executionMode === 'external' ? 'external' : 'workflow', id: crypto.randomUUID(), sourceId, novelId, name: input.name?.trim() || `${snapshot.metadata.title} 精翻任务 ${today}`, novelTitle: snapshot.metadata.title, author: snapshot.metadata.author, sourceMetadata: { title: snapshot.metadata.title, author: snapshot.metadata.author, description: snapshot.metadata.description, tags: [...snapshot.metadata.tags], infoPageUrl: snapshot.metadata.infoPageUrl }, sourceLang: input.sourceLang ?? preferences.sourceLang, targetLang: input.targetLang ?? preferences.targetLang, modelConfig, chapters, terms: [...termMap.values()], ...(input.reuseTaskId ? { reuseTaskId: input.reuseTaskId } : {}) });
     if (agentConfig) { this.agent.create(created.id, agentConfig); created.executionMode = 'agent'; }
     return created;
     });
@@ -209,8 +209,9 @@ export class RefinedTranslationService {
     return { task: this.#repository.getRefinedTranslationTask(taskId)!, summary };
   }
 
-  listTasks(recycleBin = false) {
+  listTasks(recycleBin = false, allowedTaskId?: string) {
     return this.#repository.listRefinedTranslationTasks(recycleBin)
+      .filter(task => !allowedTaskId || task.id === allowedTaskId)
       .filter((task) => recycleBin ? task.deletedAt !== null : task.deletedAt === null)
       .map((task) => {
         const segments = this.#repository.listRefinedTranslationChapters(task.id)
@@ -525,7 +526,7 @@ export class RefinedTranslationService {
   subscribe(taskId: string, listener: (event: RefinedTranslationStreamEvent) => void): () => void { const listeners = this.#listeners.get(taskId) ?? new Set(); listeners.add(listener); this.#listeners.set(taskId, listeners); return () => { listeners.delete(listener); if (!listeners.size) this.#listeners.delete(taskId); }; }
 
   async #run(taskId: string): Promise<void> {
-    if (this.#repository.getRefinedTranslationTask(taskId)?.executionMode === 'agent') return;
+    if (this.#repository.getRefinedTranslationTask(taskId)?.executionMode !== 'workflow') return;
     if (this.#abortControllers.has(taskId)) return;
     const task = this.#repository.getRefinedTranslationTask(taskId);
     if (!task || task.deletedAt || task.status !== 'running') return;
@@ -794,7 +795,7 @@ export class RefinedTranslationService {
   #findNextChapter(taskId: string) { return this.#repository.listRefinedTranslationChapters(taskId).find((chapter) => chapter.status !== 'reviewed' && chapter.status !== 'failed' && chapter.status !== 'needs_attention') ?? null; }
   #resumeRemainingAutomaticWork(taskId: string, reason: string): boolean {
     const task = this.#repository.getRefinedTranslationTask(taskId);
-    if (!task || task.executionMode === 'agent' || task.deletedAt || task.status !== 'needs_attention' || task.stage === 'completed') return false;
+    if (!task || task.executionMode !== 'workflow' || task.deletedAt || task.status !== 'needs_attention' || task.stage === 'completed') return false;
     const nextChapter = this.#findNextChapter(taskId);
     if (!nextChapter) return false;
     this.#repository.updateRefinedTranslationTask(taskId, { stage: 'translating', status: 'running' });
@@ -999,7 +1000,7 @@ export class RefinedTranslationService {
 
   #setStage(taskId: string, stage: RefinedTranslationStage, checkpoint: Record<string, unknown>): boolean { const before = this.#repository.getRefinedTranslationTask(taskId); if (!before || before.deletedAt || before.status !== 'running') return false; this.#repository.updateRefinedTranslationTask(taskId, { stage }); this.#repository.appendRefinedTranslationTransition({ taskId, fromStage: before.stage, toStage: stage, condition: typeof checkpoint.transitionCondition === 'string' ? checkpoint.transitionCondition : typeof checkpoint.input === 'string' ? checkpoint.input : '自动调度到下一流程节点', chapterId: typeof checkpoint.chapterId === 'string' ? checkpoint.chapterId : null, reviewRound: typeof checkpoint.reviewRound === 'number' ? checkpoint.reviewRound : null }); this.#checkpoint(taskId, stage, checkpoint); this.#emit(taskId, { type: 'task_updated', taskId }); return true; }
   #checkpoint(taskId: string, stage: RefinedTranslationStage, state: Record<string, unknown>) { this.#repository.saveRefinedTranslationCheckpoint(taskId, stage, { ...state, at: new Date().toISOString() }); }
-  #requireWorkflow(taskId: string) { if (this.#repository.getRefinedTranslationTask(taskId)?.executionMode === 'agent') throw new Error('Agent 任务请使用自主执行控制入口。'); }
+  #requireWorkflow(taskId: string) { if (this.#repository.getRefinedTranslationTask(taskId)?.executionMode === 'external') throw new Error('外部任务由外部工具执行。'); if (this.#repository.getRefinedTranslationTask(taskId)?.executionMode === 'agent') throw new Error('Agent 任务请使用自主执行控制入口。'); }
   #editable(taskId: string) { const task = this.#repository.getRefinedTranslationTask(taskId); return Boolean(task && !task.deletedAt); }
   #automaticRunActive(taskId: string, signal?: AbortSignal) { if (signal?.aborted) return false; const task = this.#repository.getRefinedTranslationTask(taskId); return Boolean(task && !task.deletedAt && task.status === 'running'); }
   #log(taskId: string, level: 'info' | 'warn' | 'error', message: string) { this.#repository.appendRefinedTranslationLog(taskId, level, message); this.#emit(taskId, { type: 'log', taskId }); }
