@@ -22,7 +22,7 @@ async function fixture(t: TestContext) {
   const prefix = '/api/refined-translations/tasks';
   const [adminOrigin, externalOrigin] = await Promise.all([waitForServerListening(admin), waitForServerListening(external)]);
   const adminUrl = adminOrigin + prefix, base = externalOrigin + prefix;
-  t.after(async () => { await Promise.all([closeServer(admin), closeServer(external)]); service.close(); rmSync(dir, { recursive: true }); });
+  t.after(async () => { await Promise.all([closeServer(admin), closeServer(external)]); service.close(); repository.close(); rmSync(dir, { recursive: true }); });
   const novelId = repository.createManualNovel('原书').metadata.novelId;
   const chapterId = repository.saveManualChapter(novelId, { title: '第一章', volumeTitle: '第一卷', content: '原文甲\n\n原文乙' }).chapter.id;
   async function create() {
@@ -54,6 +54,16 @@ test('external API creates model-free tasks and confines a renewable token to it
   assert.equal((await f.request('/' + f.b.id + '/external-token', 'POST')).status, 403);
   assert.equal((await f.request('/' + f.a.id + '/external-token', 'POST')).status, 404);
   assert.throws(() => f.service.resumeRefinedTranslationTask(f.a.id), /外部/);
+  const adminHeaders = { Authorization: 'Bearer ' + f.a.token };
+  assert.equal((await fetch(f.adminUrl + '/' + f.b.id, { headers: adminHeaders })).status, 403);
+  assert.equal((await fetch(new URL('/api/health', f.adminUrl), { headers: adminHeaders })).status, 404);
+  assert.equal((await fetch(f.adminUrl, { headers: { Authorization: 'Bearer unknown' } })).status, 401);
+  const trusted = await fetch(f.adminUrl, { headers: { Authorization: 'Basic local-proxy' } });
+  assert.equal((await trusted.json()).tasks.length, 2);
+  await assert.rejects(f.service.applyRefinedTranslationChapterAgentEdits(f.a.id, f.chapterId, {
+    mode: 'edit_review', edits: [{ paragraphIndex: 0, translatedText: '意外修改' }],
+  }), /外部/);
+  assert.equal(f.repository.getRefinedSegment(f.a.id, f.chapterId, 0)!.translatedText, null);
   f.service.rotateExternalToken(f.a.id);
   assert.equal((await f.request('')).status, 401);
 });
@@ -94,6 +104,12 @@ test('HTTP resumes a partial chapter and preserves concurrent human edits and du
   assert.equal(artifact.status, 200);
   const exported = await artifact.text();
   for (const expected of ['人工定稿', '第二段译文', '译书', '译卷', '译章']) assert.ok(exported.includes(expected), expected);
+  const oldSource = latest.chapters[0].paragraphs[0];
+  f.repository.saveManualChapter(f.novelId, { chapterId: f.chapterId, title: '第一章', volumeTitle: '第一卷', content: '变化后的原文\n\n原文乙' });
+  f.service.syncRefinedTranslationSource(f.a.id, {});
+  const stale = (await (await submit('after-sync', [update(oldSource, '针对旧原文的翻译')])).json()).results;
+  assert.equal(stale[0].status, 'conflict');
+  assert.equal(f.repository.getRefinedSegment(f.a.id, f.chapterId, 0)?.translatedText, null);
 });
 
 test('task glossary filters missing translations and protects manual edits and confirmation status', async t => {

@@ -128,6 +128,7 @@ function WorkspaceView({ position, onNavigate, onNotify, taskQuery, setTaskQuery
   const [reviews, setReviews] = useState<Review[]>([]);
   const [createOpen, setCreateOpen] = useState(false);
   const [creating, setCreating] = useState(false);
+  const [modeFilter, setModeFilter] = useState('all');
   const [executionMode, setExecutionMode] = useState<'workflow' | 'agent' | 'external'>('workflow');
   const [agentConfig, setAgentConfig] = useState<AgentConfig>({ initialCommand: '完成本任务的文学翻译、术语整理、审核修订与导出。保留叙事风格，遇到歧义或需确认的术语时等待我处理。', controller: { providerId: '', modelId: '' }, chapterIds: [], permissions: agentOperations.filter((operation) => operation !== 'confirm_terms'), skills: structuredClone(defaultAgentSkills), budget: { maxCalls: 300, maxMinutes: 120, maxRevisions: 30, maxNoProgress: 5 } });
   const [syncOpen, setSyncOpen] = useState(false);
@@ -147,7 +148,7 @@ function WorkspaceView({ position, onNavigate, onNotify, taskQuery, setTaskQuery
   const [newTargetLang, setNewTargetLang] = useState('');
   const [newRevisionLimit, setNewRevisionLimit] = useState('3');
   const [newReviewRounds, setNewReviewRounds] = useState('5');
-  const filteredTasks = tasks.filter((task) => (taskStatus === 'all' || task.status === taskStatus) && `${task.name} ${task.novelTitle} ${task.author}`.toLocaleLowerCase().includes(taskQuery.trim().toLocaleLowerCase()));
+  const filteredTasks = tasks.filter((task) => (modeFilter === 'all' || (task.executionMode ?? 'workflow') === modeFilter) && (taskStatus === 'all' || task.status === taskStatus) && `${task.name} ${task.novelTitle} ${task.author}`.toLocaleLowerCase().includes(taskQuery.trim().toLocaleLowerCase()));
 
   const loadTasks = async () => {
     try {
@@ -381,7 +382,7 @@ function WorkspaceView({ position, onNavigate, onNotify, taskQuery, setTaskQuery
     </Stack> : <Stack gap="md">
       <Paper p="md" radius="lg" style={{ background: 'rgba(31,21,16,.54)', border: '1px solid rgba(168,133,96,.18)' }}>
         <Group justify="space-between" align="flex-end"><Stack gap={2}><Title order={3}>{recycleBin ? '精翻任务回收站' : '全部精翻任务'}</Title><Text size="sm" c="dimmed">按任务快速筛选；选择卡片后进入全宽工作区。</Text></Stack><Text size="sm" c="yellow">共 {filteredTasks.length} 个任务</Text></Group>
-        <SimpleGrid cols={{ base: 1, sm: 2 }} mt="sm"><TextInput value={taskQuery} onChange={(event) => setTaskQuery(event.currentTarget.value)} label="搜索任务" placeholder="任务名、小说名或作者" /><Select label="任务状态" value={taskStatus} onChange={(value) => setTaskStatus(value ?? 'all')} data={[{ value: 'all', label: '全部状态' }, { value: 'running', label: '正在处理' }, { value: 'paused', label: '已暂停' }, { value: 'needs_attention', label: '需要处理' }, { value: 'completed', label: '已完成' }]} /></SimpleGrid>
+        <SimpleGrid cols={{ base: 1, sm: 3 }} mt="sm"><TextInput value={taskQuery} onChange={(event) => setTaskQuery(event.currentTarget.value)} label="搜索任务" placeholder="任务名、小说名或作者" /><Select label="按执行方式筛选" value={modeFilter} onChange={value => setModeFilter(value ?? 'all')} data={[{ value: 'all', label: '全部方式' }, { value: 'workflow', label: '固定流程' }, { value: 'agent', label: 'Agent 自主执行' }, { value: 'external', label: '外部执行' }]} /><Select label="任务状态" value={taskStatus} onChange={(value) => setTaskStatus(value ?? 'all')} data={[{ value: 'all', label: '全部状态' }, { value: 'running', label: '正在处理' }, { value: 'paused', label: '已暂停' }, { value: 'needs_attention', label: '需要处理' }, { value: 'completed', label: '已完成' }]} /></SimpleGrid>
       </Paper>
       <SimpleGrid cols={{ base: 1, sm: 2, xl: 3 }} spacing="lg">
         {filteredTasks.map((task) => <TaskCard key={task.id} task={task} selected={false} recycleBin={recycleBin} {...(purgeStatuses[task.id] ? { purgeStatus: purgeStatuses[task.id] } : {})} onClick={() => openTask(task.id)} />)}

@@ -4528,7 +4528,7 @@ export class SqliteNovelRepository implements BrowserCaptureStore {
   }
 
   rotateExternalToken(taskId: string): string {
-    const token = crypto.randomBytes(32).toString('base64url');
+    const token = 'rfx_' + crypto.randomBytes(32).toString('base64url');
     const digest = crypto.createHash('sha256').update(token).digest('hex');
     const changed = this.#database.prepare("UPDATE refined_translation_tasks SET external_token_hash=? WHERE task_id=? AND execution_mode='external' AND deleted_at IS NULL").run(digest, taskId);
     if (!changed.changes) throw new Error('请选择有效的外部执行任务。');

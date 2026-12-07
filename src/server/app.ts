@@ -26,7 +26,8 @@ export function createServerApp(options: ServerAppOptions = {}): Express {
 
   const external = createExternalTranslationApp(controlCenter);
   app.use((req, res, next) => {
-    if (req.path.startsWith('/api/refined-translations') && req.headers.authorization) {
+    const credential = req.headers.authorization ?? '';
+    if (/^Bearer rfx_/i.test(credential) || (/^Bearer /i.test(credential) && /^\/api\/refined-translations(?:\/|$)/i.test(req.path))) {
       return external(req, res, () => res.status(404).end());
     }
     next();
