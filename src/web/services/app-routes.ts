@@ -1,5 +1,31 @@
 export type AppRouteId = 'control' | 'library' | 'refined-translation' | 'monitor' | 'scheduling' | 'opds' | 'settings';
 
+export type RefinedTab = 'translation' | 'glossary' | 'review' | 'log';
+
+export interface RefinedPosition {
+  taskId: string | null;
+  chapterId: string | null;
+  tab: RefinedTab;
+  trash: boolean;
+}
+
+export function isRefinedTab(value: string | null): value is RefinedTab {
+  return value === 'translation' || value === 'glossary' || value === 'review' || value === 'log';
+}
+
+export function buildRefinedPath({ taskId, chapterId, tab, trash }: RefinedPosition): string {
+  const params = new URLSearchParams();
+  if (taskId) {
+    params.set('task', taskId);
+    if (chapterId) params.set('chapter', chapterId);
+    if (tab !== 'translation') params.set('tab', tab);
+  } else if (trash) {
+    params.set('trash', '1');
+  }
+  const query = params.toString();
+  return query ? `/refined-translation?${query}` : '/refined-translation';
+}
+
 export interface AppLocation {
   route: AppRouteDefinition;
   path: string;
@@ -8,6 +34,7 @@ export interface AppLocation {
   novelId: string | null;
   chapterId: string | null;
   editChapter?: boolean;
+  refined?: RefinedPosition;
 }
 
 export interface AppRouteDefinition {
@@ -84,7 +111,7 @@ export function resolveAppRoute(pathname: string): AppRouteDefinition {
   return resolveAppLocation(pathname).route;
 }
 
-export function resolveAppLocation(pathname: string): AppLocation {
+export function resolveAppLocation(pathname: string, search = ''): AppLocation {
   const normalizedPath = normalizePathname(pathname);
   const fallbackRoute = APP_ROUTES[0];
 
@@ -96,6 +123,22 @@ export function resolveAppLocation(pathname: string): AppLocation {
 
   if (!libraryRoute) {
     throw new Error('APP_ROUTES must define a library route.');
+  }
+
+  const refinedRoute = APP_ROUTES.find((route) => route.id === 'refined-translation');
+  if (refinedRoute && normalizedPath === refinedRoute.path) {
+    const params = new URLSearchParams(search);
+    const taskId = params.get('task') || null;
+    const tab = params.get('tab');
+    return {
+      route: refinedRoute, path: refinedRoute.path, view: 'page',
+      sourceId: null, novelId: null, chapterId: null,
+      refined: {
+        taskId, chapterId: taskId ? params.get('chapter') || null : null,
+        tab: taskId && isRefinedTab(tab) ? tab : 'translation',
+        trash: !taskId && params.get('trash') === '1',
+      },
+    };
   }
 
   const readerMatch = normalizedPath.match(/^\/library\/([^/]+)\/([^/]+)\/read\/([^/]+)(\/edit)?$/);

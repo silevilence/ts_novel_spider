@@ -1,6 +1,7 @@
 import { TranslationEditor } from './refined-segment-editor';
 import { TermTranslationEditor } from './refined-term-translation-editor';
 import { paragraphRevisionLimit, revisionLimitsError } from '../../server/contracts/refined-finalization';
+import { isRefinedTab, type RefinedTab } from '../services/app-routes';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Background, Controls, Handle, MarkerType, Position, ReactFlow, type Edge, type Node, type NodeProps } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
@@ -83,6 +84,8 @@ function WorkflowNode({ data }: NodeProps<Node<WorkflowNodeData, 'workflow'>>) {
 const workflowNodeTypes = { workflow: WorkflowNode };
 
 interface Props {
+  activeTab: RefinedTab;
+  onPositionChange: (tab: RefinedTab, chapterId?: string | null) => void;
   detail: RefinedTaskDetail;
   terms: RefinedTerm[];
   chapterId: string | null;
@@ -91,7 +94,6 @@ interface Props {
   recycleBin: boolean;
   purgeStatus?: PurgeStatus;
   modelOptions: Array<{ value: string; label: string; translationOnly?: boolean }>;
-  onSelectChapter: (id: string) => Promise<void>;
   onSaveSegment: (index: number, text: string) => Promise<void>;
   onSaveChapterTitle: (text: string) => Promise<void>;
   onRetrySegment: (index: number) => Promise<void>;
@@ -116,7 +118,7 @@ export function RefinedTranslationTaskPanel(props: Props) {
   const [workflowOpen, setWorkflowOpen] = useState(false);
   const [selectedCheckpoint, setSelectedCheckpoint] = useState<RefinedTaskStage | null>(null);
   const editingLocked = recycleBin || task.status === 'running' || detail.agent?.status === 'pausing';
-  const [activeTab, setActiveTab] = useState<string | null>('translation');
+  const { activeTab, onPositionChange } = props;
   const [focusedParagraph, setFocusedParagraph] = useState<number | null>(null);
   const [paragraphJump, setParagraphJump] = useState('');
   const [exportFormat, setExportFormat] = useState<LibraryExportFormat>('epub');
@@ -198,10 +200,15 @@ export function RefinedTranslationTaskPanel(props: Props) {
     setFocusedParagraph(null); setAgentSending(false); setAgentMode('read');
   }, [chapterChatScope]);
   useEffect(() => {
-    if (!pendingReviewJump || chapterId !== pendingReviewJump.chapterId) return;
+    if (!pendingReviewJump) return;
+    if (chapterId !== pendingReviewJump.chapterId || activeTab !== 'translation') {
+      setPendingReviewJump(null);
+      return;
+    }
+    if (!segments.some((segment) => segment.paragraphIndex === pendingReviewJump.paragraphIndex)) return;
     jumpToParagraph(pendingReviewJump.paragraphIndex);
     setPendingReviewJump(null);
-  }, [chapterId, segments, pendingReviewJump]);
+  }, [chapterId, activeTab, segments, pendingReviewJump]);
   useEffect(() => {
     if (!autoScrollLogs || activeTab !== 'log') return;
     const frame = requestAnimationFrame(() => logViewportRef.current?.scrollTo({ top: logViewportRef.current.scrollHeight, behavior: 'smooth' }));
@@ -212,14 +219,12 @@ export function RefinedTranslationTaskPanel(props: Props) {
     setFocusedParagraph(paragraphIndex);
     setTimeout(() => document.getElementById(`refined-segment-${paragraphIndex}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 0);
   };
-  const jumpToReview = async (review: Review) => {
+  const jumpToReview = (review: Review) => {
     if (!review.chapterId || !review.paragraphIndices.length) return;
     setReturnToReview(true);
-    setActiveTab('translation');
-    const paragraphIndex = review.paragraphIndices[0]!;
-    if (review.chapterId === chapterId) return jumpToParagraph(paragraphIndex);
-    setPendingReviewJump({ chapterId: review.chapterId, paragraphIndex });
-    await props.onSelectChapter(review.chapterId);
+    setTranslationFilter('all');
+    setPendingReviewJump({ chapterId: review.chapterId, paragraphIndex: review.paragraphIndices[0]! });
+    onPositionChange('translation', review.chapterId);
   };
   const applyReviewReplacement = async (review: Review) => {
     if (!review.replacementText || review.paragraphIndices.length !== 1) return;
@@ -279,7 +284,7 @@ export function RefinedTranslationTaskPanel(props: Props) {
   };
   const extractTerms = async () => {
     if (glossaryExtraction?.status === 'running') return;
-    setActiveTab('glossary');
+    onPositionChange('glossary');
     setGlossaryExtraction({ status: 'running' });
     try {
       const result = await props.onExtractTerms();
@@ -337,7 +342,7 @@ export function RefinedTranslationTaskPanel(props: Props) {
     </Group>
     <Paper p="sm" radius="md" style={{ border: '1px solid rgba(255,140,105,.3)', background: 'rgba(63,30,17,.25)' }}><Group justify="space-between" align="flex-end"><Stack gap={2}><Text size="xs" fw={700} c="orange.3" tt="uppercase">导出当前结果</Text><Text size="xs" c="dimmed">导出不会改变任务内容；“全部章节”会将未完成段落保留为原文。</Text></Stack><Button component="a" href={refinedExportUrl(task.id, exportFormat, exportMode, exportScope === 'all')} leftSection={<IconFileDownload size={15} />}>下载</Button></Group><SimpleGrid cols={{ base: 1, sm: 3 }} mt="sm"><Select label="格式" value={exportFormat} onChange={(value) => setExportFormat((value ?? 'epub') as LibraryExportFormat)} data={[{ value: 'epub', label: 'EPUB' }, { value: 'markdown', label: 'Markdown' }, { value: 'txt', label: 'TXT' }]} /><Select label="内容" value={exportMode} onChange={(value) => setExportMode((value ?? 'bilingual') as TranslationExportMode)} data={[{ value: 'bilingual', label: '双语对照' }, { value: 'translated', label: '仅译文' }, { value: 'original', label: '仅原文' }]} /><Select label="范围" value={exportScope} onChange={(value) => setExportScope(value === 'completed' ? 'completed' : 'all')} data={[{ value: 'all', label: '全部章节（未完成用原文）' }, { value: 'completed', label: '仅已完成章节' }]} /></SimpleGrid></Paper>
     {revisionLimitsError(paragraphRevisionLimit(task.modelConfig.maxParagraphRevisions, task.modelConfig.maxReviewRounds), task.modelConfig.maxReviewRounds) ? <Alert color="yellow" title="存量配置需调整">{revisionLimitsError(paragraphRevisionLimit(task.modelConfig.maxParagraphRevisions, task.modelConfig.maxReviewRounds), task.modelConfig.maxReviewRounds)}</Alert> : null}
-    {task.executionMode !== 'agent' && <TaskActionGuidance task={task} termCount={terms.length} reviewCount={reviews.filter((review) => !review.resolved).length} hasRemainingAutomaticWork={detail.chapters.some((chapter) => chapter.status !== 'reviewed' && chapter.status !== 'failed' && chapter.status !== 'needs_attention')} recycleBin={editingLocked} extracting={glossaryExtraction?.status === 'running'} onExtractTerms={extractTerms} onRetry={() => props.onAction('retry-failed')} onShowReviews={() => setActiveTab('review')} />}
+    {task.executionMode !== 'agent' && <TaskActionGuidance task={task} termCount={terms.length} reviewCount={reviews.filter((review) => !review.resolved).length} hasRemainingAutomaticWork={detail.chapters.some((chapter) => chapter.status !== 'reviewed' && chapter.status !== 'failed' && chapter.status !== 'needs_attention')} recycleBin={editingLocked} extracting={glossaryExtraction?.status === 'running'} onExtractTerms={extractTerms} onRetry={() => props.onAction('retry-failed')} onShowReviews={() => onPositionChange('review')} />}
     {glossaryExtraction?.status === 'running' ? <Alert color="blue" title="术语 AI 正在提取"><Text size="sm">已开始扫描任务原文；请保持此页面打开。候选术语会在本次扫描结束后加入术语表。</Text></Alert> : null}
     {glossaryExtraction?.status === 'completed' ? <Alert color={glossaryExtraction.added ? 'green' : 'yellow'} title="术语 AI 提取完成"><Text size="sm">本次识别 {glossaryExtraction.candidates} 条候选，新增 {glossaryExtraction.added} 条；术语表现有 {glossaryExtraction.total} 条。 本次扫描已结束，不会在后台继续新增术语；如需补充，请再次发起一次独立扫描。</Text></Alert> : null}
     {glossaryExtraction?.status === 'failed' ? <Alert color="red" title="术语 AI 提取失败"><Text size="sm">{glossaryExtraction.message}</Text></Alert> : null}
@@ -345,7 +350,7 @@ export function RefinedTranslationTaskPanel(props: Props) {
     <Text size="xs" c="dimmed">当前：{STAGE_LABEL[task.stage]} · 已完成 {completedSegments}/{detail.progress.total} 段 · 失败 {detail.progress.failed} · 已审核章节 {detail.progress.reviewedChapters}/{detail.stepProgress.chapters.total} · 当前章审核轮次 {detail.progress.currentRound}/{task.modelConfig.maxReviewRounds}{currentChapter ? ` · 正在处理第 ${currentChapter.chapterIndex} 章` : ''}</Text>
     <Button variant="subtle" size="compact-sm" onClick={() => setWorkflowOpen((value) => !value)}>{workflowOpen ? '收起' : '展开'} 状态机流程</Button>
     <Collapse in={workflowOpen}><Stack gap="sm"><WorkflowStateGraphCompact task={task} detail={detail} currentChapter={currentChapter ? `第 ${currentChapter.chapterIndex} 章` : '等待调度'} onSelect={setSelectedCheckpoint} /><CheckpointDetail {...(checkpoint ? { checkpoint } : {})} chapters={detail.chapters} /></Stack></Collapse></>}
-    <Tabs value={activeTab} onChange={setActiveTab}>
+    <Tabs value={activeTab} onChange={(tab) => { if (isRefinedTab(tab)) onPositionChange(tab); }}>
       <Tabs.List className="refined-tabs"><Tabs.Tab value="translation" leftSection={<IconWriting size={14} />}>译文对照</Tabs.Tab><Tabs.Tab value="glossary">术语表 ({terms.length})</Tabs.Tab><Tabs.Tab value="review">审核意见 ({reviews.filter((review) => !review.resolved).length})</Tabs.Tab><Tabs.Tab value="log">操作日志</Tabs.Tab></Tabs.List>
       <Tabs.Panel value="translation" pt="md"><Stack gap="md">
         <Paper p="sm" radius="md" style={{ border: '1px solid rgba(99,212,166,.26)', background: 'rgba(18,35,28,.2)' }}>
@@ -363,8 +368,8 @@ export function RefinedTranslationTaskPanel(props: Props) {
             {task.translatedMetadata.description ? <Text size="sm" mt="xs" style={{ whiteSpace: 'pre-wrap' }}>{task.translatedMetadata.description}</Text> : <Text size="xs" c="dimmed" mt="xs">该作品未提供可翻译的简介。</Text>}
           </> : <Text size="sm" c="dimmed" mt="sm">元数据译文尚未生成；确认术语译文后，系统会在开始第一章前自动翻译标题、作者、简介和标签。</Text>}
         </Paper>
-        <Paper p="sm" radius="md" style={{ border: '1px solid rgba(168,133,96,.22)', background: 'rgba(17,12,10,.42)' }}><Group justify="space-between"><Text size="xs" fw={700} c="yellow" tt="uppercase">浏览与定位</Text><Button variant="light" leftSection={<IconMessageChatbot size={18} />} disabled={!chapterId} onClick={() => setAgentOpen(true)}>章节 Agent</Button></Group><SimpleGrid cols={{ base: 1, md: 2 }} mt="xs"><Select label="章节" value={chapterId} onChange={(value) => value && void props.onSelectChapter(value)} data={detail.chapters.map((chapter) => ({ value: chapter.chapterId, label: `第 ${chapter.chapterIndex} 章 · ${chapter.title}` }))} /><TextInput label="跳转段落" value={paragraphJump} onChange={(event) => setParagraphJump(event.currentTarget.value)} description="段落编号显示在每个卡片左上角，例如输入 12 跳到 #12。" rightSection={<ActionIcon aria-label="跳转到指定段落" variant="subtle" onClick={() => { const index = Number(paragraphJump) - 1; if (Number.isInteger(index) && index >= 0) jumpToParagraph(index); }}>↵</ActionIcon>} placeholder="例如 12" /></SimpleGrid></Paper>
-        <Group justify="space-between" align="flex-end"><Select label="段落筛选" value={translationFilter} onChange={(value) => setTranslationFilter(value === 'review_required' ? 'review_required' : 'all')} data={[{ value: 'all', label: `全部段落（${segments.length}）` }, { value: 'review_required', label: `仅待按审核修改（${openReviewsByParagraph.size}）` }]} /><Group>{returnToReview ? <Button size="compact-sm" variant="light" onClick={() => { setActiveTab('review'); setReturnToReview(false); }}>返回审核意见</Button> : null}<Text size="xs" c="dimmed">待修改段落会显示审核原因与可用的一键替换。</Text></Group></Group>
+        <Paper p="sm" radius="md" style={{ border: '1px solid rgba(168,133,96,.22)', background: 'rgba(17,12,10,.42)' }}><Group justify="space-between"><Text size="xs" fw={700} c="yellow" tt="uppercase">浏览与定位</Text><Button variant="light" leftSection={<IconMessageChatbot size={18} />} disabled={!chapterId} onClick={() => setAgentOpen(true)}>章节 Agent</Button></Group><SimpleGrid cols={{ base: 1, md: 2 }} mt="xs"><Select label="章节" value={chapterId} onChange={(value) => value && onPositionChange(activeTab, value)} data={detail.chapters.map((chapter) => ({ value: chapter.chapterId, label: `第 ${chapter.chapterIndex} 章 · ${chapter.title}` }))} /><TextInput label="跳转段落" value={paragraphJump} onChange={(event) => setParagraphJump(event.currentTarget.value)} description="段落编号显示在每个卡片左上角，例如输入 12 跳到 #12。" rightSection={<ActionIcon aria-label="跳转到指定段落" variant="subtle" onClick={() => { const index = Number(paragraphJump) - 1; if (Number.isInteger(index) && index >= 0) jumpToParagraph(index); }}>↵</ActionIcon>} placeholder="例如 12" /></SimpleGrid></Paper>
+        <Group justify="space-between" align="flex-end"><Select label="段落筛选" value={translationFilter} onChange={(value) => setTranslationFilter(value === 'review_required' ? 'review_required' : 'all')} data={[{ value: 'all', label: `全部段落（${segments.length}）` }, { value: 'review_required', label: `仅待按审核修改（${openReviewsByParagraph.size}）` }]} /><Group>{returnToReview ? <Button size="compact-sm" variant="light" onClick={() => { onPositionChange('review'); setReturnToReview(false); }}>返回审核意见</Button> : null}<Text size="xs" c="dimmed">待修改段落会显示审核原因与可用的一键替换。</Text></Group></Group>
         <ScrollArea h="85vh">
           <Stack gap="sm">
             {selectedChapter && translationFilter === 'all' ? <ChapterTitleEditor chapter={selectedChapter} recycleBin={editingLocked} onSave={props.onSaveChapterTitle} /> : null}

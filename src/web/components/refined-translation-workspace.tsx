@@ -60,9 +60,12 @@ import {
   type RefinedTaskDetail,
   type RefinedTerm,
 } from '../services/api';
+import { buildRefinedPath, type RefinedPosition } from '../services/app-routes';
 import { RefinedTranslationTaskPanel } from './refined-translation-task-panel';
 
 interface Props {
+  position: RefinedPosition;
+  onNavigate: (path: string, replace?: boolean) => void;
   onNotify: (notice: { tone: 'info' | 'success' | 'error'; title: string; message: string }) => void;
 }
 
@@ -85,17 +88,42 @@ const STAGE_LABEL: Record<string, string> = {
   completed: '已完成',
 };
 
-export function RefinedTranslationWorkspace({ onNotify }: Props) {
+export function RefinedTranslationWorkspace(props: Props) {
+  const [taskQuery, setTaskQuery] = useState('');
+  const [taskStatus, setTaskStatus] = useState('all');
+  return <WorkspaceView key={props.position.taskId ?? (props.position.trash ? 'list:trash' : 'list:active')}
+    {...props} taskQuery={taskQuery} setTaskQuery={setTaskQuery} taskStatus={taskStatus} setTaskStatus={setTaskStatus} />;
+}
+
+function WorkspaceView({ position, onNavigate, onNotify, taskQuery, setTaskQuery, taskStatus, setTaskStatus }: Props & {
+  taskQuery: string;
+  setTaskQuery: (query: string) => void;
+  taskStatus: string;
+  setTaskStatus: (status: string) => void;
+}) {
+  const selectedId = position.taskId;
+  const mounted = useRef(false);
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
+  const navigate = (next: RefinedPosition, replace = false) => {
+    if (mounted.current) onNavigate(buildRefinedPath(next), replace);
+  };
+  const openTask = (taskId: string) => navigate({ taskId, chapterId: null, tab: 'translation', trash: false });
+  const openList = (trash: boolean, replace = false) => navigate({ taskId: null, chapterId: null, tab: 'translation', trash }, replace);
   const [tasks, setTasks] = useState<RefinedTask[]>([]);
   const [purgeStatuses, setPurgeStatuses] = useState<Record<string, PurgeStatus>>({});
-  const [selectedId, setSelectedId] = useState<string | null>(null);
   const [detail, setDetail] = useState<RefinedTaskDetail | null>(null);
   const [terms, setTerms] = useState<RefinedTerm[]>([]);
-  const [chapterId, setChapterId] = useState<string | null>(null);
-  const chapterIdRef = useRef<string | null>(null);
-  const chapterSelectionVersionRef = useRef(0);
+  const chapterId = detail?.chapters.find((chapter) => chapter.chapterId === position.chapterId)?.chapterId ?? detail?.chapters[0]?.chapterId ?? null;
   const detailRequestVersionRef = useRef(0);
-  const [segments, setSegments] = useState<RefinedSegment[]>([]);
+  const [detailError, setDetailError] = useState('');
+  const [chapterError, setChapterError] = useState('');
+  const [chapterRetry, setChapterRetry] = useState(0);
+  const [loadedChapterId, setLoadedChapterId] = useState<string | null>(null);
+  const [loadedSegments, setSegments] = useState<RefinedSegment[]>([]);
+  const segments = loadedChapterId === chapterId ? loadedSegments : [];
   const [reviews, setReviews] = useState<Review[]>([]);
   const [createOpen, setCreateOpen] = useState(false);
   const [creating, setCreating] = useState(false);
@@ -105,7 +133,7 @@ export function RefinedTranslationWorkspace({ onNotify }: Props) {
   const [syncing, setSyncing] = useState(false);
   const [reuseTasks, setReuseTasks] = useState<RefinedTask[]>([]);
   const [reuseTaskId, setReuseTaskId] = useState<string | null>(null);
-  const [recycleBin, setRecycleBin] = useState(false);
+  const recycleBin = position.trash || Boolean(detail?.task.deletedAt);
   const [novelOptions, setNovelOptions] = useState<Array<{ value: string; label: string; translationOnly?: boolean }>>([]);
   const [modelOptions, setModelOptions] = useState<Array<{ value: string; label: string; translationOnly?: boolean }>>([]);
   const [modelKeys, setModelKeys] = useState<Record<string, string>>({});
@@ -118,12 +146,14 @@ export function RefinedTranslationWorkspace({ onNotify }: Props) {
   const [newTargetLang, setNewTargetLang] = useState('');
   const [newRevisionLimit, setNewRevisionLimit] = useState('3');
   const [newReviewRounds, setNewReviewRounds] = useState('5');
-  const [taskQuery, setTaskQuery] = useState('');
-  const [taskStatus, setTaskStatus] = useState<'all' | 'running' | 'paused' | 'needs_attention' | 'completed'>('all');
   const filteredTasks = tasks.filter((task) => (taskStatus === 'all' || task.status === taskStatus) && `${task.name} ${task.novelTitle} ${task.author}`.toLocaleLowerCase().includes(taskQuery.trim().toLocaleLowerCase()));
 
   const loadTasks = async () => {
     try {
+      if (selectedId) {
+        if (recycleBin) setPurgeStatuses({ [selectedId]: await fetchRefinedPurgeStatus(selectedId) });
+        return;
+      }
       const result = await fetchRefinedTasks(recycleBin);
       setTasks(result.tasks);
       if (recycleBin) {
@@ -132,10 +162,6 @@ export function RefinedTranslationWorkspace({ onNotify }: Props) {
       } else {
         setPurgeStatuses({});
       }
-      if (selectedId && !result.tasks.some((task) => task.id === selectedId)) {
-        setSelectedId(null);
-        setDetail(null);
-      }
     } catch (error) {
       onNotify({ tone: 'error', title: '无法读取精翻任务', message: error instanceof Error ? error.message : '请稍后重试。' });
     }
@@ -143,28 +169,46 @@ export function RefinedTranslationWorkspace({ onNotify }: Props) {
 
   const loadDetail = async (taskId: string) => {
     const requestVersion = ++detailRequestVersionRef.current;
-    const selectionVersion = chapterSelectionVersionRef.current;
     try {
       const next = await fetchRefinedTask(taskId);
-      if (requestVersion !== detailRequestVersionRef.current) return;
-      setDetail(next);
-      const requestedChapterId = chapterIdRef.current;
-      const activeChapterId = requestedChapterId && next.chapters.some((item) => item.chapterId === requestedChapterId) ? requestedChapterId : next.chapters[0]?.chapterId;
-      const [termResult, chapter, reviewResult] = await Promise.all([
-        fetchRefinedTerms(taskId),
-        activeChapterId ? fetchRefinedChapter(taskId, activeChapterId) : Promise.resolve(null),
-        fetchRefinedReviews(taskId),
-      ]);
-      if (requestVersion !== detailRequestVersionRef.current || selectionVersion !== chapterSelectionVersionRef.current) return;
+      if (!mounted.current || requestVersion !== detailRequestVersionRef.current) return;
+      const [termResult, reviewResult] = await Promise.all([fetchRefinedTerms(taskId), fetchRefinedReviews(taskId)]);
+      if (!mounted.current || requestVersion !== detailRequestVersionRef.current) return;
+      setDetailError('');
       setTerms(termResult.terms);
-      chapterIdRef.current = activeChapterId ?? null;
-      setChapterId(activeChapterId ?? null);
-      setSegments(chapter?.segments ?? []);
       setReviews(reviewResult.reviews);
+      setDetail(next);
     } catch (error) {
-      onNotify({ tone: 'error', title: '无法打开任务', message: error instanceof Error ? error.message : '请稍后重试。' });
+      if (!mounted.current || requestVersion !== detailRequestVersionRef.current) return;
+      setDetail(null);
+      setDetailError(error instanceof Error ? error.message : '请稍后重试。');
     }
   };
+
+  useEffect(() => {
+    if (!detail || position.chapterId === chapterId) return;
+    if (position.chapterId) {
+      onNotify({ tone: 'info', title: '链接中的章节不存在', message: chapterId ? '已打开此任务的第一章。' : '此任务暂无章节。' });
+    }
+    navigate({ ...position, chapterId }, true);
+  }, [detail, position, chapterId]);
+
+  useEffect(() => {
+    if (!detail || !chapterId) return;
+    let active = true;
+    setChapterError('');
+    void fetchRefinedChapter(detail.task.id, chapterId).then((chapter) => {
+      if (!active) return;
+      setLoadedChapterId(chapterId);
+      setSegments(chapter.segments);
+    }).catch((error: unknown) => {
+      if (!active) return;
+      setLoadedChapterId(null);
+      setSegments([]);
+      setChapterError(error instanceof Error ? error.message : '请稍后重试。');
+    });
+    return () => { active = false; };
+  }, [detail, chapterId, chapterRetry]);
 
   useEffect(() => { void loadTasks(); }, [recycleBin]);
   useEffect(() => {
@@ -196,17 +240,6 @@ export function RefinedTranslationWorkspace({ onNotify }: Props) {
     }
   };
 
-  const selectChapter = async (id: string) => {
-    if (!selectedId) return;
-    const selectionVersion = ++chapterSelectionVersionRef.current;
-    chapterIdRef.current = id;
-    setChapterId(id);
-    setSegments([]);
-    const chapter = await fetchRefinedChapter(selectedId, id);
-    if (selectionVersion !== chapterSelectionVersionRef.current) return;
-    setSegments(chapter.segments);
-  };
-
   const saveSegment = async (index: number, text: string) => {
     const target = segments.find((segment) => segment.paragraphIndex === index);
     if (!target || target.taskId !== selectedId || target.chapterId !== chapterId) throw new Error('章节已切换，请返回原段落保存。');
@@ -219,42 +252,59 @@ export function RefinedTranslationWorkspace({ onNotify }: Props) {
     try {
       if (action === 'delete') {
         await deleteRefinedTask(selectedId);
-        setDetail(null);
-        setSelectedId(null);
+        openList(recycleBin, true);
+        return;
       } else if (action === 'purge') {
         await purgeRefinedTask(selectedId);
-        setDetail(null);
-        setSelectedId(null);
+        openList(recycleBin, true);
+        return;
       } else if (action === 'retry-failed') {
         await retryRefinedFailedSegments(selectedId);
       } else {
         await refinedTaskAction(selectedId, action);
+        if (action === 'restore') {
+          openList(true, true);
+          return;
+        }
       }
     } catch (error) {
       onNotify({ tone: 'error', title: '操作未完成', message: error instanceof Error ? error.message : '请稍后重试。' });
       return;
     }
     await loadTasks();
-    if (action !== 'delete' && action !== 'purge') await loadDetail(selectedId);
+    await loadDetail(selectedId);
   };
+
+  if (selectedId && !detail) {
+    return <Stack align="flex-start">
+      <Button variant="subtle" onClick={() => openList(recycleBin)}>返回任务列表</Button>
+      {detailError ? <><Text role="alert">无法打开精翻任务。{detailError}</Text>
+        <Button variant="light" onClick={() => void loadDetail(selectedId)}>重新加载任务</Button></>
+        : <Text role="status">正在打开精翻任务…</Text>}
+    </Stack>;
+  }
 
   return <Stack gap="lg" className="refined-workspace">
     {!detail && <Paper p="sm" radius="lg" style={{ background: 'linear-gradient(120deg, rgba(44,29,20,.92), rgba(25,18,15,.88))', border: '1px solid rgba(255,209,102,.25)' }}>
       <Group justify="space-between" align="flex-start">
         <Text size="sm" c="dimmed">{recycleBin ? '已删除任务可恢复；永久删除前会再次确认。' : '选择已有任务，或从已下载的小说创建独立精翻任务。'}</Text>
         <Group>
-          <Button variant="subtle" color="gray" leftSection={<IconArchive size={16} />} onClick={() => setRecycleBin((value) => !value)}>{recycleBin ? '返回任务' : '回收站'}</Button>
+          <Button variant="subtle" color="gray" leftSection={<IconArchive size={16} />} onClick={() => openList(!recycleBin)}>{recycleBin ? '返回任务' : '回收站'}</Button>
           <Button leftSection={<IconPlus size={16} />} onClick={() => void openCreate()}>新建精翻任务</Button>
         </Group>
       </Group>
     </Paper>}
     {detail ?  <Stack gap="sm">
-      <Group justify="space-between"><Button variant="subtle" leftSection={<IconArrowRight size={15} style={{ transform: 'rotate(180deg)' }} />} onClick={() => { detailRequestVersionRef.current++; setDetail(null); setSelectedId(null); }}>返回任务列表</Button><Text size="sm" fw={600}>{detail.task.name}</Text></Group>
+      <Group justify="space-between"><Button variant="subtle" leftSection={<IconArrowRight size={15} style={{ transform: 'rotate(180deg)' }} />} onClick={() => openList(recycleBin)}>返回任务列表</Button><Text size="sm" fw={600}>{detail.task.name}</Text></Group>
       {!detail.task.deletedAt && <Group justify="flex-end"><Button variant="light" disabled={detail.task.status === 'running' || !detail.task.sourceId || !detail.task.novelId} onClick={() => {
         void fetchRefinedTasks().then((result) => { setReuseTasks(result.tasks); setReuseTaskId(null); setSyncOpen(true); }).catch((error: unknown) => onNotify({ tone: 'error', title: '无法加载同步配置', message: error instanceof Error ? error.message : '请稍后重试。' }));
       }}>同步原文</Button></Group>}
       <Paper className="refined-task-surface" p="lg" radius="lg" style={{ background: 'rgba(31,21,16,.72)', border: '1px solid rgba(168,133,96,.18)' }}>
         <Stack gap="lg">{detail.agent && !recycleBin ? <RefinedAgentPanel key={detail.task.id} detail={detail} models={modelOptions} refresh={() => loadDetail(detail.task.id)} onNotify={onNotify} /> : null}
+        {position.tab === 'translation' && chapterId && loadedChapterId !== chapterId && !chapterError &&
+          <Text role="status" size="sm">正在读取章节…</Text>}
+        {chapterError && <Group><Text role="alert">无法读取章节。{chapterError}</Text>
+          <Button variant="light" onClick={() => setChapterRetry((count) => count + 1)}>重试章节</Button></Group>}
         <RefinedTranslationTaskPanel
           detail={detail}
           terms={terms}
@@ -264,7 +314,8 @@ export function RefinedTranslationWorkspace({ onNotify }: Props) {
           recycleBin={recycleBin}
           {...(purgeStatuses[detail.task.id] ? { purgeStatus: purgeStatuses[detail.task.id] } : {})}
           modelOptions={modelOptions}
-          onSelectChapter={selectChapter}
+          activeTab={position.tab}
+          onPositionChange={(tab, nextChapterId = chapterId) => navigate({ ...position, tab, chapterId: nextChapterId })}
           onSaveSegment={saveSegment}
           onReopenSegment={async (index) => {
             if (!selectedId || !chapterId) return;
@@ -284,7 +335,7 @@ export function RefinedTranslationWorkspace({ onNotify }: Props) {
             await updateRefinedSegment(selectedId, review.chapterId, paragraphIndex, review.replacementText);
             await resolveRefinedReview(selectedId, review.id, 'resolved', '人工确认并应用审核建议译文。');
             setReviews((items) => items.map((item) => item.id === review.id ? { ...item, resolution: 'accepted', resolutionNote: '已一键接受结构化替换文本。', resolved: true } : item));
-            if (chapterId === review.chapterId) setSegments((items) => items.map((segment) => segment.paragraphIndex === paragraphIndex ? { ...segment, translatedText: review.replacementText!, status: 'translated' } : segment));
+            setSegments((items) => items.map((segment) => segment.chapterId === review.chapterId && segment.paragraphIndex === paragraphIndex ? { ...segment, translatedText: review.replacementText!, status: 'translated' } : segment));
             onNotify({ tone: 'success', title: '已应用审核替换', message: `已替换第 ${paragraphIndex + 1} 段，并从待处理审核中移除。` });
           }}
           onUpdateTerm={async (termId, input) => {
@@ -328,10 +379,10 @@ export function RefinedTranslationWorkspace({ onNotify }: Props) {
     </Stack> : <Stack gap="md">
       <Paper p="md" radius="lg" style={{ background: 'rgba(31,21,16,.54)', border: '1px solid rgba(168,133,96,.18)' }}>
         <Group justify="space-between" align="flex-end"><Stack gap={2}><Title order={3}>{recycleBin ? '精翻任务回收站' : '全部精翻任务'}</Title><Text size="sm" c="dimmed">按任务快速筛选；选择卡片后进入全宽工作区。</Text></Stack><Text size="sm" c="yellow">共 {filteredTasks.length} 个任务</Text></Group>
-        <SimpleGrid cols={{ base: 1, sm: 2 }} mt="sm"><TextInput value={taskQuery} onChange={(event) => setTaskQuery(event.currentTarget.value)} label="搜索任务" placeholder="任务名、小说名或作者" /><Select label="任务状态" value={taskStatus} onChange={(value) => setTaskStatus((value ?? 'all') as typeof taskStatus)} data={[{ value: 'all', label: '全部状态' }, { value: 'running', label: '正在处理' }, { value: 'paused', label: '已暂停' }, { value: 'needs_attention', label: '需要处理' }, { value: 'completed', label: '已完成' }]} /></SimpleGrid>
+        <SimpleGrid cols={{ base: 1, sm: 2 }} mt="sm"><TextInput value={taskQuery} onChange={(event) => setTaskQuery(event.currentTarget.value)} label="搜索任务" placeholder="任务名、小说名或作者" /><Select label="任务状态" value={taskStatus} onChange={(value) => setTaskStatus(value ?? 'all')} data={[{ value: 'all', label: '全部状态' }, { value: 'running', label: '正在处理' }, { value: 'paused', label: '已暂停' }, { value: 'needs_attention', label: '需要处理' }, { value: 'completed', label: '已完成' }]} /></SimpleGrid>
       </Paper>
       <SimpleGrid cols={{ base: 1, sm: 2, xl: 3 }} spacing="lg">
-        {filteredTasks.map((task) => <TaskCard key={task.id} task={task} selected={false} recycleBin={recycleBin} {...(purgeStatuses[task.id] ? { purgeStatus: purgeStatuses[task.id] } : {})} onClick={() => setSelectedId(task.id)} />)}
+        {filteredTasks.map((task) => <TaskCard key={task.id} task={task} selected={false} recycleBin={recycleBin} {...(purgeStatuses[task.id] ? { purgeStatus: purgeStatuses[task.id] } : {})} onClick={() => openTask(task.id)} />)}
       </SimpleGrid>
       {!filteredTasks.length ? <Paper p="xl" radius="md"><Text c="dimmed" ta="center">{tasks.length ? '没有符合当前筛选条件的任务。' : recycleBin ? '回收站为空。' : '还没有精翻任务。'}</Text></Paper> : null}
     </Stack>}
@@ -361,7 +412,7 @@ export function RefinedTranslationWorkspace({ onNotify }: Props) {
           if (limitsError) { onNotify({ tone: 'error', title: '配置无效', message: limitsError }); return; }
           setCreating(true);
           void createRefinedTask({ executionMode, ...(executionMode === 'agent' ? { agentConfig } : {}), sourceId, novelId, ...(reuseTaskId ? { reuseTaskId } : {}), ...(newName.trim() ? { name: newName.trim() } : {}), ...(newSourceLang.trim() ? { sourceLang: newSourceLang.trim() } : {}), ...(newTargetLang.trim() ? { targetLang: newTargetLang.trim() } : {}), modelConfig: { maxParagraphRevisions: Number(newRevisionLimit), maxReviewRounds: Number(newReviewRounds), termExtractionModel: route('termExtractionModel'), termTranslationModel: route('termTranslationModel'), translationModels, omissionModel: route('omissionModel'), reviewModel: route('reviewModel') } }).then(({ task }) => {
-            setCreateOpen(false); setNewName(''); setNewSourceLang(''); setNewTargetLang(''); setModelKeys({}); setModelThinking({}); setTranslationModelKeys([]); setTranslationThinking(false); setSelectedId(task.id); void loadTasks();
+            setCreateOpen(false); setNewName(''); setNewSourceLang(''); setNewTargetLang(''); setModelKeys({}); setModelThinking({}); setTranslationModelKeys([]); setTranslationThinking(false); openTask(task.id);
             onNotify({ tone: 'success', title: '精翻任务已创建', message: '已将正文和术语候选快照到独立任务。' });
           }).catch((error: unknown) => onNotify({ tone: 'error', title: '创建失败', message: error instanceof Error ? error.message : '请稍后再试。' })).finally(() => setCreating(false));
         }}>{executionMode === 'agent' ? '创建并查看执行配置' : '创建并进入术语确认'}</Button>

@@ -12,6 +12,7 @@ import { RefinedTranslationWorkspace } from './components/refined-translation-wo
 import {
   APP_ROUTES,
   normalizePathname,
+  buildRefinedPath,
   resolveAppLocation,
 } from './services/app-routes';
 import {
@@ -21,7 +22,7 @@ import {
 import { useLibraryModel } from './services/library-model';
 
 export function App() {
-  const [currentLocation, setCurrentLocation] = useState(() => resolveAppLocation(window.location.pathname));
+  const [currentLocation, setCurrentLocation] = useState(() => resolveAppLocation(window.location.pathname, window.location.search));
 
   function pushNotice(input: NoticeInput) {
     notifications.show({
@@ -47,14 +48,15 @@ export function App() {
 
   useEffect(() => {
     const pathname = normalizePathname(window.location.pathname);
-    const resolvedLocation = resolveAppLocation(pathname);
+    const resolvedLocation = resolveAppLocation(pathname, window.location.search);
 
-    if (pathname !== resolvedLocation.path) {
-      window.history.replaceState(null, '', resolvedLocation.path);
+    const canonical = resolvedLocation.refined ? buildRefinedPath(resolvedLocation.refined) : resolvedLocation.path;
+    if (resolvedLocation.refined ? pathname + window.location.search !== canonical : pathname !== resolvedLocation.path) {
+      window.history.replaceState(null, '', canonical + window.location.hash);
     }
 
     const handlePopState = () => {
-      setCurrentLocation(resolveAppLocation(window.location.pathname));
+      setCurrentLocation(resolveAppLocation(window.location.pathname, window.location.search));
     };
 
     window.addEventListener('popstate', handlePopState);
@@ -63,17 +65,21 @@ export function App() {
     };
   }, []);
 
-  function navigate(nextPath: string) {
+  function navigate(nextPath: string, replace = false) {
     const url = new URL(nextPath, window.location.origin);
-    const resolvedLocation = resolveAppLocation(url.pathname);
+    const resolvedLocation = resolveAppLocation(url.pathname, url.search);
 
-    if (resolvedLocation.path === currentLocation.path) {
+    const target = (resolvedLocation.refined ? buildRefinedPath(resolvedLocation.refined) : resolvedLocation.path + url.search) + url.hash;
+    if (target === window.location.pathname + window.location.search + window.location.hash) {
       return;
     }
 
-    window.history.pushState(null, '', resolvedLocation.path + url.search + url.hash);
+    if (replace) window.history.replaceState(null, '', target);
+    else window.history.pushState(null, '', target);
     setCurrentLocation(resolvedLocation);
-    window.scrollTo({ top: 0, behavior: 'auto' });
+    if (!currentLocation.refined?.taskId || currentLocation.refined.taskId !== resolvedLocation.refined?.taskId) {
+      window.scrollTo({ top: 0, behavior: 'auto' });
+    }
   }
 
   return (
@@ -94,7 +100,7 @@ export function App() {
         {activeRoute.id === 'library' ? (
           <LibraryWorkspace model={libraryModel} onOpenControl={() => navigate('/')} onNotify={pushNotice} />
         ) : null}
-        {activeRoute.id === 'refined-translation' ? <RefinedTranslationWorkspace onNotify={pushNotice} /> : null}
+        {currentLocation.refined ? <RefinedTranslationWorkspace position={currentLocation.refined} onNavigate={navigate} onNotify={pushNotice} /> : null}
         {activeRoute.id === 'monitor' ? <MonitorDashboard model={model} /> : null}
         {activeRoute.id === 'scheduling' ? <SchedulingDashboard onNotify={pushNotice} /> : null}
         {activeRoute.id === 'opds' ? (
