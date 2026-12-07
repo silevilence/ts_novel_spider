@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import test, { type TestContext } from 'node:test';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -136,4 +138,71 @@ test('paragraph glossary checks use saved or draft text and leave task materials
   assert.deepEqual(f.service.getRefinedTranslationTask(id), before);
   assert.deepEqual(f.service.listRefinedTranslationTerms(id), terms);
   assert.deepEqual(f.service.getRefinedTranslationChapter(id, f.chapterId), chapter);
+});
+
+test('stdio MCP client and HTTP script deliver identical glossary checks, materials and exported text', async t => {
+  const f = await fixture(t);
+  const client = new Client({ name: 'refined-acceptance', version: '1' });
+  const transport = new StdioClientTransport({
+    command: process.execPath, args: ['--import', 'tsx', 'src/server/refined-external-mcp.ts'],
+    env: { REFINED_EXTERNAL_URL: new URL(f.base).origin, REFINED_TASK_TOKEN: f.b.token },
+  });
+  await client.connect(transport);
+  t.after(() => client.close());
+  assert.ok((await client.listTools()).tools.some(tool => tool.name === 'export_task'));
+  const denied = await client.callTool({ name: 'read_materials', arguments: { taskId: f.a.id } });
+  assert.equal(denied.isError, true);
+  const outcomes = [];
+  for (const channel of ['http', 'mcp']) {
+    const id = channel === 'http' ? f.a.id : f.b.id, prefix = '/' + id;
+    async function run(tool: string, args: Record<string, unknown>, endpoint: string, method = 'GET', body?: unknown) {
+      if (channel === 'http') {
+        const resp = await f.request(endpoint, method, body);
+        assert.ok(resp.ok, await (!resp.ok ? resp.text() : Promise.resolve('')));
+        return tool === 'export_task' ? resp.text() : resp.json();
+      }
+      const result = await client.callTool({ name: tool, arguments: tool === 'list_tasks' ? args : { taskId: id, ...args } });
+      assert.ok(!result.isError, JSON.stringify(result.content));
+      const [content] = result.content as Array<{ text: string; resource: { blob: string } }>;
+      if (tool === 'export_task') return Buffer.from(content!.resource.blob, 'base64').toString('utf8');
+      return JSON.parse(content!.text);
+    }
+    const { tasks } = await run('list_tasks', {}, '');
+    assert.deepEqual(tasks.map((task: { id: string }) => task.id), [id]);
+    const term = { sourceTerm: '原文', status: 'pending' };
+    await run('create_term', { term }, prefix + '/terms', 'POST', term);
+    const created = (await run('list_terms', {}, prefix + '/terms')).terms[0];
+    const update = { version: created.version, status: 'confirmed' };
+    await run('edit_term', { termId: created.id, update }, prefix + '/terms/' + created.id, 'PUT', update);
+    const missing = (await run('list_terms', { missingOnly: true }, prefix + '/terms?missingOnly=true')).terms[0];
+    const terminology = { items: [{ termId: missing.id, version: missing.version, targetTerm: '本文' }] };
+    const termResult = await run('submit_term_translations', terminology, prefix + '/term-translations', 'POST', terminology);
+    assert.equal(termResult.results[0].status, 'saved');
+    const material = await run('read_materials', {}, prefix + '/materials');
+    const ch = material.chapters[0], vol = material.volumes[0];
+    const titles = [
+      { kind: 'metadata', version: material.metadata.version, translation: { title: '译书', author: '译者' } },
+      { kind: 'chapter', chapterId: f.chapterId, version: ch.version, translation: '译章' },
+      { kind: 'volume', source: vol.source, version: vol.version, translation: '译卷' },
+    ];
+    for (const title of titles) await run('submit_titles', { update: title }, prefix + '/titles', 'PUT', title);
+    const check = { chapterId: f.chapterId, paragraphIndex: 0, draft: '本文一' };
+    const { matches } = await run('check_terms', check, prefix + '/term-check', 'POST', check);
+    const batch = { requestId: 'deliver', items: ch.paragraphs.map((p: { version: string; paragraphIndex: number }) => ({
+      chapterId: f.chapterId, paragraphIndex: p.paragraphIndex, version: p.version, translatedText: p.paragraphIndex ? '本文二' : '本文一',
+    })) };
+    const saved = await run('submit_segments', batch, prefix + '/segments', 'POST', batch);
+    assert.deepEqual(saved.results.map((r: { status: string }) => r.status), ['saved', 'saved']);
+    const review = { chapterId: f.chapterId, paragraphIndices: [0], suggestion: '核对' };
+    const issue = (await run('add_review', review, prefix + '/reviews', 'POST', review)).review;
+    const decision = { resolution: 'resolved', resolutionNote: '已核对' };
+    await run('resolve_review', { reviewId: issue.id, ...decision }, prefix + '/reviews/' + issue.id, 'PUT', decision);
+    assert.deepEqual(await run('check_completion', {}, prefix + '/completion'), { complete: true, issues: [] });
+    const final = await run('read_materials', { chapterId: f.chapterId }, prefix + '/materials?chapterId=' + f.chapterId);
+    const txt = await run('export_task', { format: 'txt' }, prefix + '/export/txt');
+    assert.match(txt, /本文二/);
+    outcomes.push({ matches: matches.map(({ sourceTerm, targetTerm, result }: { sourceTerm: string; targetTerm: string; result: string }) => [sourceTerm, targetTerm, result]),
+      paragraphs: final.chapters[0].paragraphs.map((p: { translatedText: string }) => p.translatedText), txt });
+  }
+  assert.deepEqual(outcomes[0], outcomes[1]);
 });
