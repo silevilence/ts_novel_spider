@@ -1,3 +1,4 @@
+import { ExternalAccess } from './refined-external-access';
 import { agentConfigSchema, defaultAgentSkills, agentOperations, type AgentConfig } from '../../server/contracts/refined-agent';
 import { RefinedAgentConfigFields } from './refined-agent-config';
 import { RefinedAgentPanel } from './refined-agent-panel';
@@ -46,7 +47,6 @@ import {
   fetchRefinedTasks,
   fetchRefinedTerms,
   refinedTaskAction,
-  rotateExternalToken,
   resolveRefinedReview,
   retryRefinedFailedSegments,
   suggestRefinedTranslationGlossaryRevision,
@@ -91,12 +91,15 @@ const STAGE_LABEL: Record<string, string> = {
 
 export function RefinedTranslationWorkspace(props: Props) {
   const [taskQuery, setTaskQuery] = useState('');
+  const [modeFilter, setModeFilter] = useState('all');
   const [taskStatus, setTaskStatus] = useState('all');
   return <WorkspaceView key={props.position.taskId ?? (props.position.trash ? 'list:trash' : 'list:active')}
-    {...props} taskQuery={taskQuery} setTaskQuery={setTaskQuery} taskStatus={taskStatus} setTaskStatus={setTaskStatus} />;
+    {...props} modeFilter={modeFilter} setModeFilter={setModeFilter} taskQuery={taskQuery} setTaskQuery={setTaskQuery} taskStatus={taskStatus} setTaskStatus={setTaskStatus} />;
 }
 
-function WorkspaceView({ position, onNavigate, onNotify, taskQuery, setTaskQuery, taskStatus, setTaskStatus }: Props & {
+function WorkspaceView({ position, onNavigate, onNotify, taskQuery, setTaskQuery, taskStatus, setTaskStatus, modeFilter, setModeFilter }: Props & {
+  modeFilter: string;
+  setModeFilter: (mode: string) => void;
   taskQuery: string;
   setTaskQuery: (query: string) => void;
   taskStatus: string;
@@ -128,7 +131,6 @@ function WorkspaceView({ position, onNavigate, onNotify, taskQuery, setTaskQuery
   const [reviews, setReviews] = useState<Review[]>([]);
   const [createOpen, setCreateOpen] = useState(false);
   const [creating, setCreating] = useState(false);
-  const [modeFilter, setModeFilter] = useState('all');
   const [executionMode, setExecutionMode] = useState<'workflow' | 'agent' | 'external'>('workflow');
   const [agentConfig, setAgentConfig] = useState<AgentConfig>({ initialCommand: '完成本任务的文学翻译、术语整理、审核修订与导出。保留叙事风格，遇到歧义或需确认的术语时等待我处理。', controller: { providerId: '', modelId: '' }, chapterIds: [], permissions: agentOperations.filter((operation) => operation !== 'confirm_terms'), skills: structuredClone(defaultAgentSkills), budget: { maxCalls: 300, maxMinutes: 120, maxRevisions: 30, maxNoProgress: 5 } });
   const [syncOpen, setSyncOpen] = useState(false);
@@ -298,7 +300,7 @@ function WorkspaceView({ position, onNavigate, onNotify, taskQuery, setTaskQuery
     </Paper>}
     {detail ?  <Stack gap="sm">
       <Group justify="space-between"><Button variant="subtle" leftSection={<IconArrowRight size={15} style={{ transform: 'rotate(180deg)' }} />} onClick={() => openList(recycleBin)}>返回任务列表</Button><Text size="sm" fw={600}>{detail.task.name}</Text></Group>
-      {detail.task.executionMode === 'external' && !detail.task.deletedAt && <ExternalAccess key={detail.task.id} taskId={detail.task.id} />}
+      {detail.task.executionMode === 'external' && !detail.task.deletedAt && <ExternalAccess key={detail.task.id} taskId={detail.task.id} configured={detail.task.externalTokenConfigured === true} />}
       {!detail.task.deletedAt && <Group justify="flex-end"><Button variant="light" disabled={detail.task.status === 'running' || !detail.task.sourceId || !detail.task.novelId} onClick={() => {
         void fetchRefinedTasks().then((result) => { setReuseTasks(result.tasks); setReuseTaskId(null); setSyncOpen(true); }).catch((error: unknown) => onNotify({ tone: 'error', title: '无法加载同步配置', message: error instanceof Error ? error.message : '请稍后重试。' }));
       }}>同步原文</Button></Group>}
@@ -448,22 +450,4 @@ function TaskCard({ task, selected, recycleBin, purgeStatus, onClick }: { task: 
     {recycleBin && purgeStatus ? <Text size="xs" c={purgeStatus.canPurge ? 'red.3' : 'yellow.3'} mt={4}>标记于 {purgeStatus.deletedAt ? new Date(purgeStatus.deletedAt).toLocaleDateString() : '—'} · {purgeStatus.canPurge ? '已可永久删除' : `${purgeStatus.remainingDays} 天后可永久删除`}</Text> : null}
     <Text size="xs" c="dimmed" mt={4}>更新于 {new Date(task.updatedAt).toLocaleString()}</Text>
   </Paper>;
-}
-
-function ExternalAccess({ taskId }: { taskId: string }) {
-  const [token, setToken] = useState('');
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
-  return <Paper p="md"><Stack gap="xs">
-    <Text fw={600}>外部工具授权</Text><Text size="sm">任务 ID · {taskId}</Text>
-    <Text size="sm">为此任务生成访问令牌。重新生成后，旧令牌立即失效。</Text>
-    <Button variant="light" loading={busy} onClick={async () => {
-      setBusy(true); setError('');
-      try { setToken((await rotateExternalToken(taskId)).token); }
-      catch (cause) { setError(cause instanceof Error ? cause.message : '生成令牌失败'); }
-      finally { setBusy(false); }
-    }}>生成或更换任务令牌</Button>
-    {token && <TextInput label="任务令牌（仅本次显示）" readOnly value={token} onFocus={event => event.currentTarget.select()} />}
-    {error && <Text role="alert">{error}</Text>}
-  </Stack></Paper>;
 }

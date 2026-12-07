@@ -692,6 +692,7 @@ export interface RefinedTranslationModelConfig {
 }
 
 export interface StoredRefinedTranslationTaskRow {
+  externalTokenConfigured?: boolean;
   executionMode: 'workflow' | 'agent' | 'external';
   id: string; sourceId: string | null; novelId: string | null; name: string; novelTitle: string; author: string;
   /** Independent source snapshot, refreshed only by explicit source synchronization. */
@@ -4527,11 +4528,18 @@ export class SqliteNovelRepository implements BrowserCaptureStore {
     return row ? mapRefinedSegmentRow(row) : null;
   }
 
-  rotateExternalToken(taskId: string): string {
+  rotateExternalToken(taskId: string, replaceExisting = true): string {
     const token = 'rfx_' + crypto.randomBytes(32).toString('base64url');
     const digest = crypto.createHash('sha256').update(token).digest('hex');
-    const changed = this.#database.prepare("UPDATE refined_translation_tasks SET external_token_hash=? WHERE task_id=? AND execution_mode='external' AND deleted_at IS NULL").run(digest, taskId);
-    if (!changed.changes) throw new Error('请选择有效的外部执行任务。');
+    const changed = this.#database.prepare(`UPDATE refined_translation_tasks SET external_token_hash=?
+      WHERE task_id=? AND execution_mode='external' AND deleted_at IS NULL AND (? OR external_token_hash IS NULL)`)
+      .run(digest, taskId, Number(replaceExisting));
+    if (!changed.changes) {
+      if (!replaceExisting && this.getRefinedTranslationTask(taskId)?.externalTokenConfigured) {
+        throw new Error('此任务已有令牌。请刷新页面后选择「更换任务令牌」。');
+      }
+      throw new Error('请选择有效的外部执行任务。');
+    }
     return token;
   }
 
@@ -6024,7 +6032,7 @@ function areTagsEquivalent(left: string[], right: string[]): boolean {
   return JSON.stringify(normalize(left)) === JSON.stringify(normalize(right));
 }
 
-interface RefinedTaskRow { execution_mode: StoredRefinedTranslationTaskRow['executionMode']; task_id: string; source_id: string | null; novel_id: string | null; task_name: string; novel_title: string; author: string; source_metadata_json: string | null; translated_metadata_json: string | null; source_lang: string; target_lang: string; status: RefinedTranslationTaskStatus; stage: RefinedTranslationStage; model_config_json: string; deleted_at: string | null; created_at: string; updated_at: string; }
+interface RefinedTaskRow { external_token_hash: string | null; execution_mode: StoredRefinedTranslationTaskRow['executionMode']; task_id: string; source_id: string | null; novel_id: string | null; task_name: string; novel_title: string; author: string; source_metadata_json: string | null; translated_metadata_json: string | null; source_lang: string; target_lang: string; status: RefinedTranslationTaskStatus; stage: RefinedTranslationStage; model_config_json: string; deleted_at: string | null; created_at: string; updated_at: string; }
 interface RefinedChapterRow { task_id: string; chapter_id: string; chapter_index: number; title: string; volume_title: string | null; source_content: string; translated_title: string | null; status: RefinedTranslationChapterStatus; review_round: number; review_score: number | null; updated_at: string; }
 function novelPurgeStatus(deletedAt: string | null) {
   const dayMs = 86400000;
@@ -6191,7 +6199,7 @@ function mapChapterTranslationQaRow(row: ChapterTranslationQaRow): StoredChapter
 }
 
 function mapRefinedTaskRow(row: RefinedTaskRow): StoredRefinedTranslationTaskRow {
-  return { executionMode: row.execution_mode ?? 'workflow', id: row.task_id, sourceId: row.source_id, novelId: row.novel_id, name: row.task_name, novelTitle: row.novel_title, author: row.author, sourceMetadata: parseRefinedSourceMetadata(row.source_metadata_json, row.novel_title, row.author), translatedMetadata: parseRefinedTranslatedMetadata(row.translated_metadata_json), sourceLang: row.source_lang, targetLang: row.target_lang, status: row.status, stage: row.stage, modelConfig: parseRefinedModelConfig(row.model_config_json), deletedAt: row.deleted_at, createdAt: row.created_at, updatedAt: row.updated_at };
+  return { ...(row.execution_mode === 'external' ? { externalTokenConfigured: Boolean(row.external_token_hash) } : {}), executionMode: row.execution_mode ?? 'workflow', id: row.task_id, sourceId: row.source_id, novelId: row.novel_id, name: row.task_name, novelTitle: row.novel_title, author: row.author, sourceMetadata: parseRefinedSourceMetadata(row.source_metadata_json, row.novel_title, row.author), translatedMetadata: parseRefinedTranslatedMetadata(row.translated_metadata_json), sourceLang: row.source_lang, targetLang: row.target_lang, status: row.status, stage: row.stage, modelConfig: parseRefinedModelConfig(row.model_config_json), deletedAt: row.deleted_at, createdAt: row.created_at, updatedAt: row.updated_at };
 }
 function mapRefinedChapterRow(row: RefinedChapterRow): StoredRefinedTranslationChapterRow {
   return { taskId: row.task_id, chapterId: row.chapter_id, chapterIndex: row.chapter_index, title: row.title, volumeTitle: row.volume_title, sourceContent: row.source_content, translatedTitle: row.translated_title, status: row.status, reviewRound: row.review_round, reviewScore: row.review_score, updatedAt: row.updated_at };

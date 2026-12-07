@@ -1,3 +1,4 @@
+import { serveExternalGuide } from '../refined-external-guide';
 import { Router, type Response } from 'express';
 
 import type { ControlCenterService } from '../core/control-center';
@@ -5,6 +6,7 @@ import { isLibraryExportFormat, isLibraryExportTranslationMode } from '../core/e
 
 export function createRefinedTranslationRouter({ service }: { service: ControlCenterService }): Router {
   const router = Router();
+  router.get('/guide', serveExternalGuide);
   router.get('/agent-skills', (_request, response) => response.json({ skills: service.refinedAgent.skills() }));
   router.put('/agent-skills', (request, response) => {
     try { return response.json({ skills: service.refinedAgent.saveSkills(objectBody(request.body).skills) }); }
@@ -39,8 +41,8 @@ export function createRefinedTranslationRouter({ service }: { service: ControlCe
     response.json({ tasks: tasks.filter(task => !request.query.executionMode || task.executionMode === request.query.executionMode) });
   });
   router.post('/tasks/:taskId/external-token', (request, response) => {
-    try { return response.set('Cache-Control', 'no-store').json({ token: service.rotateExternalToken(request.params.taskId) }); }
-    catch { return response.status(422).json({ message: '请选择有效的外部执行任务。' }); }
+    try { return response.set('Cache-Control', 'no-store').json({ token: service.rotateExternalToken(request.params.taskId, request.body?.replaceExisting !== false) }); }
+    catch (error) { return response.status(422).json({ message: error instanceof Error ? error.message : '请重新选择外部执行任务。' }); }
   });
   router.post('/tasks', (request, response) => {
     try {
@@ -140,7 +142,20 @@ function respondTask(response: Response, task: unknown) { return task ? response
 export function mountRefinedDeliveryRoutes(router: Router, service: ControlCenterService) {
   router.get('/tasks/:taskId/reviews', (request, response) => response.json({ reviews: service.listRefinedTranslationReviews(request.params.taskId, typeof request.query.chapterId === 'string' ? request.query.chapterId : undefined) }));
   router.post('/tasks/:taskId/reviews', (request, response) => { try { const body = objectBody(request.body); const review = service.writeRefinedTranslationReview(request.params.taskId, { chapterId: requiredString(body, 'chapterId'), reviewRound: typeof body.reviewRound === 'number' ? Math.max(1, Math.trunc(body.reviewRound)) : 1, severity: optionalString(body.severity) ?? 'medium', paragraphIndices: Array.isArray(body.paragraphIndices) ? body.paragraphIndices.filter((value): value is number => typeof value === 'number') : [], scores: isRecord(body.scores) ? Object.fromEntries(Object.entries(body.scores).filter((entry): entry is [string, number] => typeof entry[1] === 'number')) : {}, suggestion: optionalString(body.suggestion) ?? '', replacementText: optionalString(body.replacementText) ?? null, forceChange: body.forceChange === true, resolved: false, resolution: 'open', resolutionNote: null }); response.status(201).json({ review }); } catch (error) { response.status(422).json({ message: error instanceof Error ? error.message : '审核意见无效。' }); } });
-  router.put('/tasks/:taskId/reviews/:reviewId', (request, response) => { const body = objectBody(request.body); const resolution = body.resolution === 'accepted' || body.resolution === 'partially_accepted' || body.resolution === 'rejected' || body.resolution === 'resolved' || body.resolution === 'ignored' || body.resolution === 'open' ? body.resolution : body.resolved === true ? 'accepted' : 'open'; return response.json({ ok: service.resolveRefinedTranslationReview(request.params.taskId, request.params.reviewId, resolution, optionalString(body.resolutionNote) ?? null) }); });
+  router.put('/tasks/:taskId/reviews/:reviewId', (request, response) => {
+    const body = objectBody(request.body);
+    const resolution = body.resolution ?? (typeof body.resolved === 'boolean' ? (body.resolved ? 'accepted' : 'open') : undefined);
+    if (resolution !== 'accepted' && resolution !== 'partially_accepted' && resolution !== 'rejected' &&
+        resolution !== 'resolved' && resolution !== 'ignored' && resolution !== 'open') {
+      return response.status(422).json({ message: '请选择有效的审核处理结果。' });
+    }
+    try {
+      const ok = service.resolveRefinedTranslationReview(request.params.taskId, request.params.reviewId, resolution, optionalString(body.resolutionNote) ?? null);
+      return ok ? response.json({ ok }) : response.status(404).json({ message: '任务中找不到可更新的审核意见。' });
+    } catch (error) {
+      return response.status(422).json({ message: error instanceof Error ? error.message : '无法更新审核意见。' });
+    }
+  });
   router.get('/tasks/:taskId/export/:format', async (request, response) => {
     const format = request.params.format;
     const mode = typeof request.query.mode === 'string' && isLibraryExportTranslationMode(request.query.mode) ? request.query.mode : 'translated';

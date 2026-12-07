@@ -1297,7 +1297,7 @@ export class ControlCenterService {
 
   // ── 精翻工作区（独立任务与快照） ──
   get refinedExternal() { return this.#refinedTranslation.external; }
-  rotateExternalToken(taskId: string) { return this.#repository.rotateExternalToken(taskId); }
+  rotateExternalToken(taskId: string, replaceExisting = true) { return this.#repository.rotateExternalToken(taskId, replaceExisting); }
   externalTaskForToken(token: string) { return this.#repository.externalTaskForToken(token); }
   get refinedAgent() { return this.#refinedTranslation.agent; }
   createRefinedTranslationTask(sourceId: string, novelId: string, input: Parameters<RefinedTranslationService['createTask']>[2]) {

@@ -9,6 +9,7 @@ import JSZip from 'jszip';
 import { LocalExportEngine } from './export-engine';
 import { SqliteNovelRepository } from './novel-repository';
 import { OfflineLibraryAssetService } from './offline-library';
+import { createRefinedTranslationTools } from './refined-translation-tools';
 import { RefinedTranslationService } from './refined-translation';
 import { SystemPreferencesService } from './system-preferences';
 import { textRequestFits } from './llm-context-budget';
@@ -50,6 +51,8 @@ test('refined review and chapter chat split by paragraph while preserving indice
       return '{"score":90,"severity":"low","issues":[],"scores":{"fluency":90}}';
     });
   try {
+    const guide = createRefinedTranslationTools(service, { taskId: 'budget', writable: false }).read_external_guide!;
+    assert.equal(await guide.execute!({}, { toolCallId: 'guide', messages: [] }), fs.readFileSync('docs/refined-external.md', 'utf8'));
     const chat = await service.chatAboutChapter('budget', 'c', { mode: 'edit_review', message: '修订本章', history: [{ role: 'user', content: 'OLD_HISTORY'.repeat(1000) }] });
     assert.ok(chatCalls > 1);
     assert.equal(chat.proposedEdits.length, paragraphs.length);

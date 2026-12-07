@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import test, { type TestContext } from 'node:test';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { readFileSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { ControlCenterService } from '../core/control-center';
@@ -42,6 +42,35 @@ async function fixture(t: TestContext) {
   return { service, repository, novelId, chapterId, a, b, request, base, adminUrl };
 }
 
+test('HTTP, MCP tool and MCP resource expose the same guide before authorization', async t => {
+  const f = await fixture(t);
+  const expected = readFileSync('docs/refined-external.md', 'utf8');
+  for (const url of [f.base, f.adminUrl]) {
+    const help = await fetch(new URL('guide', url));
+    assert.equal(help.status, 200);
+    assert.match(help.headers.get('content-type') ?? '', /text\/markdown/);
+    assert.equal(await help.text(), expected);
+  }
+  const denied = await fetch(f.base);
+  assert.equal(denied.status, 401);
+  assert.match(denied.headers.get('link') ?? '', /guide.*service-doc/);
+  const client = new Client({ name: 'discovery-test', version: '1' });
+  await client.connect(new StdioClientTransport({
+    command: process.execPath, args: ['--import', 'tsx', 'src/server/refined-external-mcp.ts'],
+    env: { REFINED_EXTERNAL_URL: new URL(f.base).origin, REFINED_TASK_TOKEN: '' },
+  }));
+  t.after(() => client.close());
+  assert.match(client.getInstructions() ?? '', /read_external_guide/);
+  const tool = (await client.listTools()).tools.find(tool => tool.name === 'read_external_guide');
+  assert.equal(tool?.annotations?.readOnlyHint, true);
+  const guide = await client.callTool({ name: 'read_external_guide', arguments: {} });
+  assert.deepEqual(guide.content, [{ type: 'text', text: expected }]);
+  const uri = 'refined://docs/external-execution';
+  assert.ok((await client.listResources()).resources.some(resource => resource.uri === uri));
+  assert.deepEqual((await client.readResource({ uri })).contents, [{ uri, mimeType: 'text/markdown', text: expected }]);
+  assert.equal((await client.callTool({ name: 'list_tasks', arguments: {} })).isError, true);
+});
+
 test('external API creates model-free tasks and confines a renewable token to its task', async t => {
   const f = await fixture(t);
   assert.notEqual(f.a.id, f.b.id);
@@ -64,6 +93,12 @@ test('external API creates model-free tasks and confines a renewable token to it
     mode: 'edit_review', edits: [{ paragraphIndex: 0, translatedText: '意外修改' }],
   }), /外部/);
   assert.equal(f.repository.getRefinedSegment(f.a.id, f.chapterId, 0)!.translatedText, null);
+  const staleTab = await fetch(f.adminUrl + '/' + f.a.id + '/external-token', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ replaceExisting: false }),
+  });
+  assert.equal(staleTab.status, 422);
+  assert.equal((await f.request('')).status, 200);
+  assert.equal((await (await f.request('/' + f.a.id)).json()).task.externalTokenConfigured, true);
   f.service.rotateExternalToken(f.a.id);
   assert.equal((await f.request('')).status, 401);
 });
@@ -79,6 +114,8 @@ test('HTTP resumes a partial chapter and preserves concurrent human edits and du
   const submit = (requestId: string, items: unknown[]) => f.request(path + '/segments', 'POST', { requestId, items });
   const first = [update(one, '第一段译文')];
   assert.equal((await (await submit('first', first)).json()).results[0].status, 'saved');
+  const reordered = Object.fromEntries(Object.entries(first[0]!).reverse());
+  assert.equal((await (await submit('first', [reordered])).json()).results[0].status, 'saved');
   const remaining = await read('?pendingOnly=true');
   assert.deepEqual(remaining.chapters[0].paragraphs.map((row: typeof two) => row.paragraphIndex), [1]);
   await fetch(f.adminUrl + path + '/chapters/' + f.chapterId + '/segments/0', { method: 'PUT',
@@ -100,6 +137,10 @@ test('HTTP resumes a partial chapter and preserves concurrent human edits and du
   assert.equal((await (await f.request(path + '/completion')).json()).complete, false);
   await f.request(path + '/reviews/' + review.review.id, 'PUT', { resolution: 'resolved' });
   assert.equal((await (await f.request(path + '/completion')).json()).complete, true);
+  const invalid = await f.request(path + '/reviews/' + review.review.id, 'PUT', { resolution: 'typo' });
+  assert.equal(invalid.status, 422);
+  assert.equal((await (await f.request(path + '/completion')).json()).complete, true);
+  assert.equal((await f.request(path + '/reviews/missing', 'PUT', { resolution: 'resolved' })).status, 404);
   const artifact = await f.request(path + '/export/txt?mode=translated');
   assert.equal(artifact.status, 200);
   const exported = await artifact.text();
@@ -118,6 +159,9 @@ test('task glossary filters missing translations and protects manual edits and c
     const created = await f.request(path + '/terms', 'POST', { sourceTerm, status, targetTerm });
     assert.equal(created.status, 201);
   }
+  const duplicate = await f.request(path + '/terms', 'POST', { sourceTerm: '缺' });
+  assert.equal(duplicate.status, 409);
+  assert.match((await duplicate.json()).message, /list_terms/);
   const other = f.service.createRefinedTranslationTerm(f.b.id, { sourceTerm: '缺', targetTerm: '独立译名' })!;
   const { terms } = await (await f.request(path + '/terms?missingOnly=true')).json();
   assert.deepEqual(terms.map((term: { sourceTerm: string }) => term.sourceTerm), ['缺']);

@@ -1,15 +1,26 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
+import { guideTitle, guideUri, readExternalGuide } from './refined-external-guide';
 import { z } from 'zod';
 import { checkTerms, createTerm, editTerm, segmentUpdate, termTranslation, titleUpdate } from './contracts/refined-external';
 
-function createTranslationMcp(base: URL, token: string) {
-  const server = new McpServer({ name: 'refined-external', version: '1.0.0' });
+function createTranslationMcp(base: URL, token: string | undefined) {
+  const server = new McpServer({ name: 'refined-external', version: '1.0.0' }, {
+    instructions: '首次接入请调用 read_external_guide，或读取 ' + guideUri + '。取得令牌后调用 list_tasks 查找任务。',
+  });
+  server.registerResource('external_execution_guide', guideUri, {
+    title: guideTitle, description: '连接设置、HTTP 接口、工具参数、冲突处理与导出步骤。', mimeType: 'text/markdown',
+  }, async uri => ({ contents: [{ uri: uri.href, mimeType: 'text/markdown', text: await readExternalGuide() }] }));
+  server.registerTool('read_external_guide', {
+    title: guideTitle, description: '读取接入说明、配置示例和翻译步骤。无需任务 ID 或令牌。',
+    inputSchema: {}, annotations: { readOnlyHint: true },
+  }, async () => ({ content: [{ type: 'text', text: await readExternalGuide() }] }));
   const taskId = z.string().min(1).describe('list_tasks 返回的任务 ID');
   const chapterId = z.string().min(1);
   const taskPath = (id: string) => '/tasks/' + encodeURIComponent(id);
 
   async function call(path: string, method = 'GET', body?: unknown) {
+    if (!token) throw new Error('请按 read_external_guide 配置 REFINED_TASK_TOKEN，再重新连接客户端。');
     const response = await fetch(new URL('/api/refined-translations' + path, base), {
       method, redirect: 'error',
       headers: { Authorization: 'Bearer ' + token, ...(body === undefined ? {} : { 'Content-Type': 'application/json' }) },
@@ -78,7 +89,6 @@ function createTranslationMcp(base: URL, token: string) {
 
 async function main() {
   const token = process.env.REFINED_TASK_TOKEN;
-  if (!token) throw new Error('请设置 REFINED_TASK_TOKEN。');
   const server = createTranslationMcp(new URL(process.env.REFINED_EXTERNAL_URL ?? 'http://127.0.0.1:3001'), token);
   await server.connect(new StdioServerTransport());
 }

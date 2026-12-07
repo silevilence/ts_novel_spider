@@ -52,10 +52,15 @@ export class ExternalTranslationService {
   submitSegments(id: string, input: z.infer<typeof segmentBatch>) {
     this.task(id);
     const result = this.db.withTranslationTransaction(() => {
-      const digest = version(input.items);
+      // JSON object key order can change when the same batch is retried by another client.
+      const canonical = JSON.stringify(input.items, (_key, value: unknown) =>
+        value && typeof value === 'object' && !Array.isArray(value)
+          ? Object.fromEntries(Object.keys(value).sort().map(key => [key, (value as Record<string, unknown>)[key]]))
+          : value);
+      const digest = createHash('sha256').update(canonical).digest('base64url');
       const receipt = this.db.getExternalReceipt(id, input.requestId);
       if (receipt) {
-        if (receipt.digest !== digest) throw new ExternalTranslationError(409, '请求 ID 已用于另一批内容。');
+        if (receipt.digest !== digest && receipt.digest !== version(input.items)) throw new ExternalTranslationError(409, '请求 ID 已用于另一批内容。');
         return { results: JSON.parse(receipt.result_json) as unknown[], saved: 0 };
       }
       let saved = 0;

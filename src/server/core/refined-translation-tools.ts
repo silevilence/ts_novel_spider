@@ -1,3 +1,4 @@
+import { readExternalGuide } from '../refined-external-guide';
 import { tool, type ToolSet } from 'ai';
 import { z } from 'zod';
 
@@ -39,6 +40,11 @@ export function createRefinedTranslationTools(service: RefinedTranslationService
   const writeOptions = scope.requireWriteApproval ? { needsApproval: true as const } : {};
 
   return {
+    read_external_guide: tool({
+      description: '读取精翻外部执行的接入说明、工具用法和冲突恢复步骤。',
+      inputSchema: emptyInput,
+      execute: () => { requireActive(); return readExternalGuide(); },
+    }),
     read_original_chapter: tool({
       description: '读取指定章节的任务原文快照和段落编号。',
       inputSchema: z.object({ chapterId: z.string().min(1) }),

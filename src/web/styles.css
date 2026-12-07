@@ -2080,3 +2080,11 @@ button.graph-node:focus-visible {
 .reader-copy {
   overflow-anchor: none;
 }
+
+.refined-external-guide { line-height: 1.65; overflow-wrap: anywhere; }
+.refined-external-guide h1 { font-size: 1.3rem; margin-top: 0; }
+.refined-external-guide h2 { font-size: 1.1rem; margin-top: 1.5rem; }
+.refined-external-guide pre, .refined-external-guide .guide-table { max-width: 100%; overflow-x: auto; }
+.refined-external-guide pre { padding: .75rem; background: var(--mantine-color-default); border-radius: var(--mantine-radius-sm); }
+.refined-external-guide table { border-collapse: collapse; }
+.refined-external-guide th, .refined-external-guide td { text-align: left; padding: .4rem .65rem; border-bottom: 1px solid var(--mantine-color-default-border); }

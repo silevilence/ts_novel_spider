@@ -18,6 +18,8 @@ RUN npm run build:web
 
 FROM build-base AS server-builder
 
+COPY docs/refined-external.md ./docs/refined-external.md
+
 COPY tsconfig.json tsconfig.server.json ./
 COPY src ./src
 

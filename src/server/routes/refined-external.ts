@@ -1,3 +1,4 @@
+import { guideHttpPath, serveExternalGuide } from '../refined-external-guide';
 import { z } from 'zod';
 import { checkTerms, createTerm, editTerm, termBatch, segmentBatch, titleUpdate } from '../contracts/refined-external';
 import { ExternalTranslationError } from '../core/refined-external';
@@ -9,11 +10,16 @@ import type { ControlCenterService } from '../core/control-center';
 export function createExternalTranslationApp(service: ControlCenterService) {
   const app = express();
   const router = Router();
+  router.get('/guide', serveExternalGuide);
+  router.use((_req, res, next) => {
+    res.links({ 'service-doc': guideHttpPath });
+    next();
+  });
   router.use(express.json({ limit: '8mb' }));
   router.use((req, res, next) => {
     const token = /^Bearer ([A-Za-z0-9_-]+)$/i.exec(req.get('authorization') ?? '')?.[1];
     const taskId = token && service.externalTaskForToken(token);
-    if (!taskId) return res.status(401).json({ message: '需要有效的任务令牌。' });
+    if (!taskId) return res.status(401).json({ message: '请在外部任务详情生成或复制有效令牌，再使用 Bearer 认证。' });
     res.locals.taskId = taskId;
     res.set('Cache-Control', 'no-store');
     next();
@@ -43,11 +49,18 @@ export function createExternalTranslationApp(service: ControlCenterService) {
   });
   router.post('/tasks/:taskId/terms', (req, res) => {
     const input = createTerm.parse(req.body);
-    const term = service.createRefinedTranslationTerm(req.params.taskId, {
-      sourceTerm: input.sourceTerm, targetTerm: input.targetTerm ?? null, priority: input.priority ?? 0,
-      entityType: input.entityType ?? null, status: input.status ?? 'pending', suggestion: input.suggestion ?? null,
-    });
-    res.status(201).json({ term });
+    try {
+      const term = service.createRefinedTranslationTerm(req.params.taskId, {
+        sourceTerm: input.sourceTerm, targetTerm: input.targetTerm ?? null, priority: input.priority ?? 0,
+        entityType: input.entityType ?? null, status: input.status ?? 'pending', suggestion: input.suggestion ?? null,
+      });
+      res.status(201).json({ term });
+    } catch (error) {
+      if (error instanceof Error && 'code' in error && error.code === 'SQLITE_CONSTRAINT_UNIQUE') {
+        throw new ExternalTranslationError(409, '任务中已有此源术语。请用 list_terms 读取现有术语后编辑。');
+      }
+      throw error;
+    }
   });
   router.put('/tasks/:taskId/terms/:termId', (req, res) => {
     res.json({ term: service.refinedExternal.editTerm(req.params.taskId, req.params.termId, editTerm.parse(req.body)) });
