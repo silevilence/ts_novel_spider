@@ -6,6 +6,7 @@ import { SpiderLogDispatcher } from './logging';
 import { SqliteNovelRepository } from './novel-repository';
 import { SchedulingService, calculateNextTriggerTime } from './scheduling';
 import { NotificationService } from './notification-service';
+import { createProxyAwareHtmlFetcher, NetworkProxyService } from './network-proxy';
 import { SystemPreferencesService } from './system-preferences';
 
 it('sends yesterday’s Beijing report once per date, including days without scans', async (t) => {
@@ -489,6 +490,77 @@ describe('SchedulingService - auto translation', () => {
     assert.equal(run.results?.[0]?.result, 'new_chapters');
     repo.updateScheduledNovelCheckResult('syosetu', 'n123', 'up_to_date', '已是最新');
     assert.deepEqual(repo.listScheduledCheckRuns(1, 0)[0]?.results, run.results, 'later checks do not overwrite historical book results');
+  });
+
+  it('backs off repeated HTTP server errors per novel across scheduled rounds', async (t) => {
+    const repo = createAutoTranslateRepo();
+    const entry = createSpiderRegistryEntry();
+    const metadata = await entry.spider.fetchMetadata({ novelId: 'n123' });
+    repo.saveMetadata('syosetu', { ...metadata, novelId: 'healthy' });
+    for (const id of ['healthy', 'n123']) repo.upsertScheduledNovel('syosetu', id, true);
+    const prefs = new SystemPreferencesService();
+    prefs.updateScheduling({ enabled: true, mode: 'interval', intervalHours: 1 });
+    const proxyService = new NetworkProxyService();
+    let response: number | 'offline' = 503;
+    let attempts = 0;
+    const fetchHtml = createProxyAwareHtmlFetcher({ proxyService, fetchImpl: async () => {
+      attempts++;
+      if (response === 'offline') throw new Error('ECONNREFUSED on port 503');
+      return new Response('', { status: response });
+    } });
+    let failingPage: 'metadata' | 'index' = 'metadata';
+    entry.spider.fetchMetadata = async ({ novelId }) => {
+      if (novelId === 'n123' && failingPage === 'metadata') await fetchHtml({ url: metadata.infoPageUrl, headers: {} });
+      return { ...metadata, novelId };
+    };
+    entry.spider.fetchChapterIndex = async ({ novelId }) => {
+      if (novelId === 'n123' && failingPage === 'index') await fetchHtml({ url: metadata.infoPageUrl, headers: {} });
+      return [];
+    };
+    const notifications = { submit: t.mock.fn() };
+    const createScheduler = () => new SchedulingService({
+      repository: repo, preferences: prefs, spiderRegistry: [entry], notifications,
+      controlCenter: { getActiveTaskNovelKeys: () => [] }, logger: new SpiderLogDispatcher(),
+      translation: { getAutoTranslationReadiness: () => ({ ready: false }), startTranslation: () => { throw new Error('unused'); } },
+      summary: { getAutoSummaryReadiness: () => ({ ready: false }), summarizeNewChapters: async () => { throw new Error('unused'); } },
+    });
+    t.mock.timers.enable({ apis: ['Date', 'setInterval'], now: new Date('2026-12-01T00:00:00Z') });
+    let service = createScheduler();
+    const round = async (expected: 'error' | 'skipped' | 'up_to_date') => {
+      const before = attempts;
+      const alerts = notifications.submit.mock.callCount();
+      t.mock.timers.tick(3_600_000);
+      await flushAsyncWork();
+      const run = repo.getLatestCompletedCheckRun()!;
+      assert.equal(run.results?.find((item) => item.novelId === 'n123')?.result, expected);
+      assert.equal(run.results?.find((item) => item.novelId === 'healthy')?.result, 'up_to_date');
+      assert.equal(attempts - before, expected === 'skipped' ? 0 : 1);
+      assert.equal(run.skipped, Number(expected === 'skipped'));
+      assert.equal(run.errored, Number(expected === 'error'));
+      assert.equal(notifications.submit.mock.callCount() - alerts, Number(expected === 'error'));
+    };
+    try {
+      service.start();
+      await round('error');
+      await round('error');
+      service.stop();
+      failingPage = 'index';
+      service = createScheduler();
+      service.start();
+      for (const delay of [1, 2, 3, 4, 4]) {
+        for (let i = 0; i < delay; i++) await round('skipped');
+        response = 502;
+        await round('error');
+      }
+      for (let i = 0; i < 4; i++) await round('skipped');
+      response = 200;
+      await round('up_to_date');
+      for (const outcome of [503, 'offline', 503, 404, 503, 503] as const) {
+        response = outcome;
+        await round('error');
+      }
+      await round('skipped');
+    } finally { service.stop(); proxyService.close(); repo.close(); }
   });
 
   it('persists skipped and failed books independently of summaries', async (t) => {

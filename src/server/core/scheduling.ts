@@ -11,7 +11,7 @@ import {
 } from './system-preferences';
 import { SpiderLogDispatcher } from './logging';
 import { SpiderRunner } from './spider-runner';
-import type { ChapterIndexEntry, StoredChapterRecord } from './spider';
+import { SpiderHttpError, type ChapterIndexEntry, type StoredChapterRecord } from './spider';
 import type { ControlCenterService, SpiderRegistryEntry } from './control-center';
 import type { AutoTranslationReadiness, TranslationBuild } from './translation-service';
 import type { AutoSummaryReadiness, SchedulingSummaryResult } from './scheduling-summary';
@@ -48,6 +48,7 @@ export interface SchedulingServiceDependencies {
 }
 
 const TICK_INTERVAL_MS = 60_000; // 每分钟 tick 一次
+const MAX_SERVER_ERROR_SKIP_ROUNDS = 4;
 
 export class SchedulingService {
   readonly #repository: SqliteNovelRepository;
@@ -183,14 +184,20 @@ export class SchedulingService {
         checkedAt: new Date().toISOString(), chapters: [],
       };
 
-      // 跳过活跃任务
-      if (activeKeySet.has(novelKey)) {
+      if (novel.skipRoundsRemaining > 0 || activeKeySet.has(novelKey)) {
         skipped++;
-        this.#repository.appendScheduledCheckResult(runId, detail);
+        if (novel.skipRoundsRemaining > 0) {
+          const remaining = novel.skipRoundsRemaining - 1;
+          const nextCheck = remaining === 0 ? '下轮重试' : `之后再跳过 ${remaining} 轮重试`;
+          detail.message = `连续 ${novel.consecutiveServerErrors} 次检查收到 HTTP 5xx，本轮跳过，${nextCheck}`;
+          this.#repository.recordScheduledBackoffSkip(runId, detail);
+        } else {
+          this.#repository.appendScheduledCheckResult(runId, detail);
+        }
         await this.#logger.dispatch({
           type: 'scheduling_novel_skipped',
           level: 'info',
-          message: `跳过 ${novel.sourceId}/${novel.novelId}：有活跃任务。`,
+          message: `跳过 ${novel.sourceId}/${novel.novelId}：${detail.message}。`,
           context: { sourceId: novel.sourceId, novelId: novel.novelId, runId },
           payload: {},
           timestamp: new Date().toISOString(),
@@ -208,12 +215,17 @@ export class SchedulingService {
         }
       } catch (error) {
         errored++;
-        const message = error instanceof Error ? error.message : String(error);
+        // 目录检查完成后，下载或后续处理出错不应延长扫描间隔。
+        const serverErrors = detail.result === 'skipped' && error instanceof SpiderHttpError
+          && error.status >= 500 && error.status < 600 ? novel.consecutiveServerErrors + 1 : 0;
+        const skipRounds = Math.min(MAX_SERVER_ERROR_SKIP_ROUNDS, Math.max(0, serverErrors - 1));
+        let message = error instanceof Error ? error.message : String(error);
+        if (skipRounds > 0) message += `；接下来跳过 ${skipRounds} 轮定时扫描`;
         detail.result = 'error';
         detail.message = message;
         failure.description = [failure.description, message || '检查失败'].filter(Boolean).join('；');
         this.#repository.updateScheduledNovelCheckResult(
-          novel.sourceId, novel.novelId, 'error', message,
+          novel.sourceId, novel.novelId, 'error', message, serverErrors, skipRounds,
         );
         await this.#logger.dispatch({
           type: 'scheduling_novel_error',

@@ -3800,12 +3800,14 @@ export class SqliteNovelRepository implements BrowserCaptureStore {
     }));
   }
 
-  getEnabledScheduledNovels(): Array<StoredScheduledNovelRow & { title: string }> {
+  getEnabledScheduledNovels(): Array<StoredScheduledNovelRow & {
+    title: string; consecutiveServerErrors: number; skipRoundsRemaining: number;
+  }> {
     const rows = this.#database
       .prepare(
         `SELECT sn.source_id, sn.novel_id, sn.enabled, sn.auto_translate, sn.auto_summarize, sn.notify_on_update,
                 sn.summarize_model_json, sn.last_checked_at, sn.last_check_result, sn.last_check_message,
-                sn.updated_at, n.title,
+                sn.updated_at, n.title, sn.consecutive_server_errors, sn.skip_rounds_remaining,
                 EXISTS (
                   SELECT 1 FROM scheduled_summaries ss
                   WHERE ss.source_id = sn.source_id AND ss.novel_id = sn.novel_id
@@ -3818,6 +3820,7 @@ export class SqliteNovelRepository implements BrowserCaptureStore {
       )
       .all() as Array<{
       source_id: string; novel_id: string; title: string; enabled: number; auto_translate: number; auto_summarize: number; notify_on_update: number;
+      consecutive_server_errors: number; skip_rounds_remaining: number;
       summarize_model_json: string | null;
       last_checked_at: string | null; last_check_result: string | null;
       last_check_message: string | null; updated_at: string; has_summary: number;
@@ -3827,6 +3830,8 @@ export class SqliteNovelRepository implements BrowserCaptureStore {
       sourceId: row.source_id,
       novelId: row.novel_id,
       title: row.title,
+      consecutiveServerErrors: row.consecutive_server_errors,
+      skipRoundsRemaining: row.skip_rounds_remaining,
       enabled: row.enabled === 1,
       autoTranslate: row.auto_translate === 1,
       autoSummarize: row.auto_summarize === 1,
@@ -3925,15 +3930,26 @@ export class SqliteNovelRepository implements BrowserCaptureStore {
     novelId: string,
     result: StoredScheduledNovelRow['lastCheckResult'],
     message: string | null,
+    consecutiveServerErrors = 0,
+    skipRoundsRemaining = 0,
   ): void {
     const now = new Date().toISOString();
     this.#database
       .prepare(
         `UPDATE scheduled_novels
-         SET last_checked_at = ?, last_check_result = ?, last_check_message = ?, updated_at = ?
+         SET last_checked_at = ?, last_check_result = ?, last_check_message = ?, updated_at = ?,
+             consecutive_server_errors = ?, skip_rounds_remaining = ?
          WHERE source_id = ? AND novel_id = ?`,
       )
-      .run(now, result, message, now, sourceId, novelId);
+      .run(now, result, message, now, consecutiveServerErrors, skipRoundsRemaining, sourceId, novelId);
+  }
+
+  recordScheduledBackoffSkip(runId: string, result: import('../contracts/scheduling-run').SchedulingNovelResult): void {
+    this.#database.transaction(() => {
+      this.#database.prepare(`UPDATE scheduled_novels SET skip_rounds_remaining = skip_rounds_remaining - 1
+        WHERE source_id = ? AND novel_id = ? AND skip_rounds_remaining > 0`).run(result.sourceId, result.novelId);
+      this.appendScheduledCheckResult(runId, result);
+    })();
   }
 
   bulkUpsertScheduledNovels(entries: Array<{
@@ -5233,6 +5249,8 @@ export class SqliteNovelRepository implements BrowserCaptureStore {
         last_checked_at   TEXT,
         last_check_result TEXT,
         last_check_message TEXT,
+        consecutive_server_errors INTEGER NOT NULL DEFAULT 0,
+        skip_rounds_remaining INTEGER NOT NULL DEFAULT 0,
         updated_at        TEXT NOT NULL,
         PRIMARY KEY (source_id, novel_id),
         FOREIGN KEY (source_id, novel_id) REFERENCES novels(source_id, novel_id) ON DELETE CASCADE
@@ -5278,6 +5296,8 @@ export class SqliteNovelRepository implements BrowserCaptureStore {
     this.ensureColumnExists('novel_graph_builds', 'model_stats_json', "TEXT NOT NULL DEFAULT '[]'");
     this.ensureColumnExists('novel_graph_build_checkpoints', 'status', "TEXT NOT NULL DEFAULT 'success'");
     this.ensureColumnExists('scheduled_novels', 'notify_on_update', 'INTEGER NOT NULL DEFAULT 0');
+    this.ensureColumnExists('scheduled_novels', 'consecutive_server_errors', 'INTEGER NOT NULL DEFAULT 0');
+    this.ensureColumnExists('scheduled_novels', 'skip_rounds_remaining', 'INTEGER NOT NULL DEFAULT 0');
     this.ensureColumnExists('scheduled_novels', 'auto_translate', 'INTEGER NOT NULL DEFAULT 0');
     this.ensureColumnExists('scheduled_novels', 'auto_summarize', 'INTEGER NOT NULL DEFAULT 0');
     this.ensureColumnExists('scheduled_novels', 'summarize_model_json', 'TEXT');

@@ -3,7 +3,7 @@ import path from 'node:path';
 
 import { ProxyAgent } from 'undici';
 
-import { toError } from './spider';
+import { SpiderHttpError, toError } from './spider';
 
 const DEFAULT_VALIDATION_TARGET_URL = 'https://ncode.syosetu.com/';
 const HTML_FETCH_RETRY_COUNT = 2;
@@ -252,11 +252,12 @@ export function createProxyAwareHtmlFetcher(
         );
 
         if (!response.ok) {
-          throw new Error(`Failed to fetch ${request.url}: ${response.status} ${response.statusText}`);
+          throw new SpiderHttpError(request.url, response.status, response.statusText);
         }
 
         return response.text();
       } catch (error) {
+        if (error instanceof SpiderHttpError) throw error;
         lastError = toError(error);
 
         if (attempt >= HTML_FETCH_RETRY_COUNT || !shouldRetryHtmlFetch(lastError)) {

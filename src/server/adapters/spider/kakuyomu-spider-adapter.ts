@@ -2,6 +2,7 @@ import { load, type CheerioAPI } from 'cheerio';
 
 import {
   BaseHtmlSpiderAdapter,
+  SpiderHttpError,
   type ChapterContent,
   type ChapterIndexEntry,
   type NovelMetadata,
@@ -167,7 +168,7 @@ async function defaultFetchHtml(request: SpiderHtmlRequest): Promise<string> {
   });
 
   if (!response.ok) {
-    throw new Error(`Failed to fetch ${request.url}: ${response.status} ${response.statusText}`);
+    throw new SpiderHttpError(request.url, response.status, response.statusText);
   }
 
   return response.text();

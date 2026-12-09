@@ -2,6 +2,13 @@ import { load, type CheerioAPI } from 'cheerio';
 
 export type ChapterPersistStatus = 'indexed' | 'downloaded' | 'failed';
 
+export class SpiderHttpError extends Error {
+  constructor(url: string, readonly status: number, statusText: string) {
+    super(`Failed to fetch ${url}: ${status} ${statusText}`);
+    this.name = 'SpiderHttpError';
+  }
+}
+
 export interface NovelMetadata {
   novelId: string;
   title: string;
